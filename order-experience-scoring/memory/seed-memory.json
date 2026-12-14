@@ -1,0 +1,4 @@
+{
+  "description": "Versioned scoring memory. Export from the app (Memory tab -> Export memory JSON) and commit here; it is loaded on first visit for every user.",
+  "memory": []
+}

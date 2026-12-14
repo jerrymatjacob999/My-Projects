@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Order Experience Scoring</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d3b4a'/><path d='M8 21l5-6 4 4 7-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#ffffff22"/><path d="M8 21l5-6 4 4 7-9" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <h1>Order Experience Scoring</h1>
+        <p class="sub">Order history → frontier model → contextual score → human feedback → eval gate → memory</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="engineBadge" class="engine-badge"></span>
+      <button id="settingsBtn" class="btn ghost-light" type="button">Settings</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <h2>Orders</h2>
+        <label class="btn primary small" for="fileInput">Upload JSON</label>
+        <input id="fileInput" type="file" accept=".json,application/json" multiple hidden />
+      </div>
+      <div id="dropzone" class="dropzone">Drop order history files here</div>
+      <ul id="orderList" class="order-list"></ul>
+      <div class="sidebar-foot">
+        <button id="loadSamplesBtn" class="btn ghost small" type="button">Reload sample orders</button>
+        <button id="scoreAllBtn" class="btn ghost small" type="button">Re-score all</button>
+      </div>
+    </aside>
+
+    <main id="main" class="main"></main>
+  </div>
+
+  <dialog id="settingsDlg" class="dialog">
+    <form method="dialog" id="settingsForm">
+      <h2>Scoring engine</h2>
+      <p class="muted">The frontier model reads the order history and scores each event, using memory learned from gated feedback. Offline mode uses the transparent heuristic engine, so the app works without a key.</p>
+      <label>Provider
+        <select name="provider" id="sProvider"></select>
+      </label>
+      <label>Model
+        <input name="model" id="sModel" list="modelList" autocomplete="off" />
+        <datalist id="modelList"></datalist>
+      </label>
+      <label>API key
+        <input name="apiKey" id="sKey" type="password" autocomplete="off" placeholder="Stored only in this browser (localStorage)" />
+      </label>
+      <label>Base URL <span class="muted">(optional; for OpenAI-compatible use e.g. https://api.groq.com/openai/v1)</span>
+        <input name="baseUrl" id="sBase" autocomplete="off" />
+      </label>
+      <p class="hint">The key is sent straight from your browser to the provider you choose. It is never sent to GitHub or committed to the repo.</p>
+      <div id="testResult" class="muted"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="testBtn">Test connection</button>
+        <span class="spacer"></span>
+        <button value="cancel" class="btn ghost">Cancel</button>
+        <button value="save" class="btn primary" id="saveSettings">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
