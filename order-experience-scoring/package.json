@@ -1,0 +1,14 @@
+{
+  "name": "order-experience-scoring",
+  "version": "1.0.0",
+  "description": "Scores the customer experience of an airline order from its version history, with explainable per-event impacts, traceability Q&A, a feedback eval gate and learned memory.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node cli/serve.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "score": "node cli/score.mjs"
+  }
+}
