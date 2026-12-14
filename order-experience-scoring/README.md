@@ -33,15 +33,41 @@ cd order-experience-scoring
 npm start            # http://localhost:8080  (or: python3 -m http.server 8080)
 ```
 
-The five sample orders load and score automatically. Upload more with **Upload JSON**, or drag
-files onto the page. The app works fully offline with the transparent heuristic engine. To use a
-frontier model, open **Settings** and pick:
+The five sample orders load automatically. Upload more with **Upload JSON**, or drag files
+onto the page.
+
+**Scoring runs live on Claude (`claude-opus-5-5`) by default.** On first visit the app asks for
+your Anthropic API key (create one at console.anthropic.com → API keys). Until a key is set, a
+"Connect Claude" banner is shown and the scores are an offline heuristic preview. Once the key
+is saved, every order is scored live, three at a time, starting with the open one.
 
 | Provider | Model (default) | Notes |
 |---|---|---|
-| Anthropic Claude | `claude-opus-5-5` (also `claude-sonnet-5-5`, `claude-haiku-5-5`) | Called from the browser with a forced tool call for structured output |
+| **Anthropic Claude (default)** | `claude-opus-5-5` (also `claude-sonnet-5-5`, `claude-haiku-5-5`) | Called from the browser. Structured output via a strict tool, adaptive thinking, adjustable effort |
 | OpenAI-compatible | `openai/gpt-oss-120b` | Any `/chat/completions` endpoint: OpenRouter (default), Groq (`https://api.groq.com/openai/v1`, model `openai/gpt-oss-120b`), Together, or self-hosted vLLM |
-| Offline | `heuristic-v1` | Deterministic points per event; no key required |
+| Offline (fallback) | `heuristic-v1` | Deterministic points per event; no key required |
+
+Settings also has **Effort** (`low` … `max`, default `high`: how hard Claude thinks; lower is
+cheaper and faster) and **Max output tokens** (default 16000). **Test connection** makes one tiny
+call to check the key.
+
+How the Claude call is made (`js/llm.js`):
+
+- `tool_choice: auto` plus a `strict: true` tool schema. Claude Opus 5.5 and Sonnet 5.5 reject
+  forced tool choice. If Claude replies without calling the tool, the app asks once more.
+- `thinking: {type: "adaptive"}` and `output_config.effort`. No `temperature`: current Claude
+  models reject sampling parameters.
+- **Refusal fallback is on.** For Opus and Sonnet the request carries `fallbacks: "default"`
+  (beta header `server-side-fallback-2026-07-01`). If Claude's safety classifier declines, the
+  API re-runs the request on Anthropic's recommended fallback model, and the app shows which
+  model answered. If an account does not accept the beta, the app retries without it. Remove
+  `fallbacks` in `callAnthropic` to turn this off.
+- A `refusal` or `max_tokens` stop is reported as a clear error instead of an empty score.
+- Follow-up traceability questions replay Claude's earlier turns unchanged, including thinking
+  blocks.
+
+**Live results are cached** in the browser per order. A reload costs no tokens unless the order,
+the active memory or the engine settings changed. **Re-score** always calls the model again.
 
 The API key is stored only in your browser's `localStorage`. The browser sends it straight to
 the provider, never to GitHub.
@@ -56,11 +82,12 @@ On the default branch it also publishes this folder to GitHub Pages. One-time se
 ### CLI
 
 ```bash
-node cli/score.mjs samples/*.json                         # offline
-node cli/score.mjs --verbose --json samples/goodwill-voucher-after-delay.json
-ANTHROPIC_API_KEY=… node cli/score.mjs --provider anthropic --model claude-opus-5-5 order.json
+export ANTHROPIC_API_KEY=…                                # your key; the CLI then uses live Claude
+node cli/score.mjs samples/*.json
+node cli/score.mjs --model claude-sonnet-5-5 --effort medium --verbose order.json
+node cli/score.mjs --provider offline samples/*.json      # heuristic, no key
 OPENAI_API_KEY=…    node cli/score.mjs --provider openai --model openai/gpt-oss-120b --base-url https://api.groq.com/openai/v1 order.json
-npm test                                                  # 30 tests, model APIs mocked
+npm test                                                  # 34 tests, model APIs mocked
 ```
 
 ---
@@ -100,7 +127,7 @@ tab shows it only as a reference to compare against.
   policy-threshold breach −2, short notice −2, a goodwill voucher +6, a repeat call −1 per
   repeat). Each event shows the factor breakdown.
 
-Sample results (offline engine):
+Sample results (offline engine, for reference; live Claude scores will differ):
 
 | Order | Scenario | Score |
 |---|---|---|

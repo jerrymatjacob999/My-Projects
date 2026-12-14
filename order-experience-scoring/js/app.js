@@ -2,7 +2,7 @@ import { scoreOrder } from './scorer.js';
 import { Store } from './memory.js';
 import { evaluateFeedback, resolveReview, describeCondition } from './gate.js';
 import { answerQuestion } from './trace.js';
-import { PROVIDERS, DEFAULT_SETTINGS, callModel } from './llm.js';
+import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel } from './llm.js';
 import { waterfallSvg } from './chart.js';
 import { getVersions, resolvePath, fmtDate } from './util.js';
 import { EVENT_TYPES } from './extractor.js';
@@ -14,6 +14,7 @@ const S = {
   selected: null,
   tab: 'timeline',
   chat: {}, // orderId -> [{role, text, engine}]
+  threads: {}, // orderId -> { scoredAt, messages } model conversation for traceability questions
   openFeedback: null,
   rawVersion: 1,
   busy: new Set(),
@@ -21,10 +22,45 @@ const S = {
 };
 
 function loadSettings() {
-  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('oes.settings') || '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('oes.settings') || '{}'); } catch { /* ignore */ }
+  // Older builds defaulted to offline; move a key-less offline setup onto Claude, the new default.
+  if (saved.provider === 'offline' && !saved.apiKey && !saved.offlineChosen) delete saved.provider;
+  if (saved.maxTokens && saved.maxTokens < 16000 && !saved.maxTokensChosen) delete saved.maxTokens;
+  return { ...DEFAULT_SETTINGS, ...saved };
 }
 function saveSettings() { localStorage.setItem('oes.settings', JSON.stringify(S.settings)); }
 const usingModel = () => S.settings.provider !== 'offline' && !!S.settings.apiKey;
+const needsKey = () => S.settings.provider !== 'offline' && !S.settings.apiKey;
+
+// ------------------------------------------------------------------ live result cache
+// Model runs cost tokens, so the last live result per order is kept in this browser and reused
+// while the order, the memory and the engine settings are unchanged.
+const CACHE_KEY = 'oes.cache';
+function hash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+function fingerprint(o) {
+  const s = S.settings;
+  const mem = store.activeMemory().map((m) => `${m.id}:${m.updatedAt || m.createdAt || ''}`).join(',');
+  return hash(`${s.provider}|${s.model}|${s.effort}|${s.baseUrl}|${mem}|${JSON.stringify(o.history)}`);
+}
+function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; } }
+function cacheResult(id, o) {
+  const c = readCache();
+  c[id] = { fp: fingerprint(o), result: o.result };
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch { /* storage full: skip caching */ }
+}
+function cachedResult(id, o) {
+  const hit = readCache()[id];
+  return hit && hit.fp === fingerprint(o) ? hit.result : null;
+}
+function applyCache() {
+  let n = 0;
+  for (const [id, o] of S.orders) {
+    const r = usingModel() ? cachedResult(id, o) : null;
+    if (r) { o.result = r; o.error = null; n++; }
+  }
+  return n;
+}
 
 // ------------------------------------------------------------------ helpers
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -101,7 +137,7 @@ async function handleFiles(files) {
   if (added) {
     toast(`${added} order histor${added === 1 ? 'y' : 'ies'} loaded`);
     if (!usingModel()) await scoreAll();
-    else if (last) await rescore(last);
+    else if (last) await ensureScored(last);
   }
 }
 
@@ -114,6 +150,7 @@ async function rescore(orderId) {
   try {
     const { result, timeline } = await scoreOrder(o.history, { settings: usingModel() ? S.settings : { provider: 'offline' }, store });
     Object.assign(o, { result, timeline, error: null });
+    if (usingModel()) cacheResult(orderId, o);
   } catch (e) {
     o.error = e.message;
     toast(e.message, 6000);
@@ -123,9 +160,31 @@ async function rescore(orderId) {
   }
 }
 
-async function scoreAll() {
-  for (const id of S.orders.keys()) {
-    if (usingModel() && id !== S.selected) continue; // model runs cost money: only the open order
+async function scoreAll(ids = [...S.orders.keys()]) {
+  // live calls run a few at a time, the open order first
+  const queue = [...ids].sort((a, b) => (a === S.selected ? -1 : b === S.selected ? 1 : 0));
+  const workers = Array.from({ length: usingModel() ? 3 : 1 }, async () => { while (queue.length) await rescore(queue.shift()); });
+  await Promise.all(workers);
+}
+
+/** With a key set: reuse cached live results and score every other order live. */
+async function scoreLiveWhereNeeded() {
+  applyCache();
+  render();
+  const todo = [...S.orders.entries()].filter(([, o]) => !o.result || o.result.engine?.provider === 'offline').map(([id]) => id);
+  if (todo.length) await scoreAll(todo);
+}
+
+/** Show a cached live result if there is one; otherwise score the order (live when a key is set). */
+async function ensureScored(id) {
+  const o = S.orders.get(id);
+  if (!o || S.busy.has(id)) return;
+  if (usingModel()) {
+    const r = cachedResult(id, o);
+    if (r) { o.result = r; render(); return; }
+    if (o.result?.engine?.provider !== 'offline' && o.result) return;
+    await rescore(id);
+  } else if (!o.result) {
     await rescore(id);
   }
 }
@@ -139,7 +198,7 @@ function render() {
 
 function renderBadge() {
   const s = S.settings;
-  $('#engineBadge').textContent = usingModel() ? `Engine: ${PROVIDERS[s.provider].label.split(' (')[0]} · ${s.model}` : 'Engine: offline heuristic';
+  $('#engineBadge').textContent = usingModel() ? `Engine: ${PROVIDERS[s.provider].label.split(' (')[0]} · ${s.model} · effort ${s.effort}` : needsKey() ? 'Engine: Claude (not connected) · offline preview' : 'Engine: offline heuristic';
 }
 
 function renderSidebar() {
@@ -162,6 +221,7 @@ function renderMain() {
   const r = o.result;
   const busy = S.busy.has(S.selected);
   const p = r?.profile;
+  const connect = needsKey() ? `<div class="card connect"><div><b>Connect Claude to score with the live model.</b> Until then you are seeing the offline heuristic preview. Add your Anthropic API key in Settings. It stays in this browser and goes only to api.anthropic.com.</div><button class="btn primary" data-action="open-settings">Connect Claude</button></div>` : '';
   const head = `
     <div class="order-head">
       <div>
@@ -173,7 +233,7 @@ function renderMain() {
       </div>
     </div>`;
   if (!r) {
-    main.innerHTML = head + `<div class="card empty">${busy ? 'Scoring…' : o.error ? `Scoring failed: ${esc(o.error)}` : 'Not scored yet. Click <b>Score order</b>.'}</div>`;
+    main.innerHTML = connect + head + `<div class="card empty">${busy ? (usingModel() ? `Scoring with ${esc(S.settings.model)}… this can take a minute.` : 'Scoring…') : o.error ? `Scoring failed: ${esc(o.error)}` : 'Not scored yet. Click <b>Score order</b>.'}</div>`;
     return;
   }
   const prev = r.previous;
@@ -184,7 +244,7 @@ function renderMain() {
       <span class="band ${r.band}"><span class="dot"></span>${r.band}</span>
       ${prev ? `<span class="delta">Previous run: ${prev.overallScore} (${esc(prev.engine.provider)}) → ${r.overallScore - prev.overallScore === 0 ? 'unchanged' : sign(r.overallScore - prev.overallScore)}</span>` : ''}
       <p class="summary">${esc(r.summary)}</p>
-      <span class="delta">Engine: ${esc(r.engine.provider)} / ${esc(r.engine.model)} · confidence ${esc(r.confidence)} · memory used: ${r.memorySnapshot?.length || 0}</span>
+      <span class="delta">Engine: ${esc(r.engine.provider)} / ${esc(r.engine.model)}${r.engine.effort ? ` (effort ${esc(r.engine.effort)})` : ""} · confidence ${esc(r.confidence)} · memory used: ${r.memorySnapshot?.length || 0}</span>
     </div>`;
   const chart = `
     <div class="card chart-card">
@@ -202,7 +262,7 @@ function renderMain() {
     ['memory', 'Memory', store.activeMemory().length],
     ['raw', 'Order data', null],
   ];
-  main.innerHTML = head + `<div class="score-row">${hero}${chart}</div>` + warn +
+  main.innerHTML = connect + head + `<div class="score-row">${hero}${chart}</div>` + warn +
     `<div class="tabs" role="tablist">${tabs.map(([k, l, c]) => `<button class="tab ${S.tab === k ? 'active' : ''}" data-tab="${k}" role="tab">${l}${c != null ? `<span class="count">${c}</span>` : ''}</button>`).join('')}</div>` +
     `<div id="tabBody">${renderTab(o)}</div>`;
   if (S.tab === 'ask') { const log = $('.chat-log'); if (log) log.scrollTop = log.scrollHeight; }
@@ -349,7 +409,7 @@ function renderMemory() {
   return `<div class="loop"><span>Order history</span><b>→</b><span>Frontier model</span><b>→</b><span>Contextual score</span><b>→</b><span>Human feedback</span><b>→</b><span>Feedback &amp; eval gate</span><b>→</b><span>Memory</span><b>↺ back to the model</b></div>
     <p class="muted" style="margin-top:0">Active memory goes into every scoring prompt, and the offline engine applies it as well. Rules apply to matching events on every order. Exemplars apply to one order and act as worked examples for the model. Export the memory and commit it as <code>memory/seed-memory.json</code>, so learned behaviour is versioned and reviewed in GitHub.</p>
     <div class="toolbar">
-      <button class="btn primary small" data-action="rescore-all">Re-score ${usingModel() ? 'this order' : 'all orders'} with current memory</button>
+      <button class="btn primary small" data-action="rescore-all">Re-score all orders with current memory${usingModel() ? ' (live model calls)' : ''}</button>
       <button class="btn ghost small" data-action="mem-export">Export memory JSON</button>
       <label class="btn ghost small" for="memImport">Import memory JSON</label><input id="memImport" type="file" accept=".json" hidden />
       <span class="spacer"></span>
@@ -400,7 +460,10 @@ async function ask(question) {
   S.tab = 'ask';
   render();
   try {
-    const ans = await answerQuestion(question, { result: o.result, store, settings: usingModel() ? S.settings : null, history: log.slice(0, -2) });
+    const th = S.threads[S.selected];
+    const thread = th && th.scoredAt === o.result.scoredAt ? th.messages : [];
+    const ans = await answerQuestion(question, { result: o.result, store, settings: usingModel() ? S.settings : null, thread });
+    if (ans.engine !== 'offline') S.threads[S.selected] = { scoredAt: o.result.scoredAt, messages: ans.thread };
     log[log.length - 1] = { role: 'assistant', text: ans.text, engine: ans.engine === 'offline' ? 'offline retriever' : ans.engine };
   } catch (e) {
     log[log.length - 1] = { role: 'assistant', text: `Error: ${e.message}`, engine: 'error' };
@@ -411,7 +474,7 @@ async function ask(question) {
 document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('[data-order],[data-tab],[data-action],[data-event].hit');
   if (!t) return;
-  if (t.dataset.order) { S.selected = t.dataset.order; S.openFeedback = null; S.rawVersion = 1; render(); if (!S.orders.get(S.selected).result && !usingModel()) rescore(S.selected); return; }
+  if (t.dataset.order) { S.selected = t.dataset.order; S.openFeedback = null; S.rawVersion = 1; render(); ensureScored(S.selected); return; }
   if (t.dataset.tab) { S.tab = t.dataset.tab; render(); return; }
   if (t.classList?.contains('hit') && t.dataset.event) {
     S.tab = 'timeline';
@@ -423,7 +486,8 @@ document.addEventListener('click', async (ev) => {
   }
   const a = t.dataset.action;
   switch (a) {
-    case 'samples': await loadSamples(); render(); await scoreAll(); break;
+    case 'samples': await loadSamples(); render(); await (usingModel() ? scoreLiveWhereNeeded() : scoreAll()); break;
+    case 'open-settings': openSettings(); break;
     case 'rescore': await rescore(S.selected); break;
     case 'rescore-all': await scoreAll(); toast('Re-scored with current memory'); break;
     case 'fb-toggle': S.openFeedback = S.openFeedback === t.dataset.event ? null : t.dataset.event; S.recentFeedback = null; render(); break;
@@ -479,7 +543,7 @@ const dz = $('#dropzone');
 ['dragleave', 'drop'].forEach((n) => document.addEventListener(n, (e) => { e.preventDefault(); if (n === 'drop' || e.target === dz) dz.classList.remove('over'); }));
 document.addEventListener('drop', (e) => { const files = [...(e.dataTransfer?.files || [])].filter((f) => /json/i.test(f.type) || /\.json$/i.test(f.name)); if (files.length) handleFiles(files); });
 
-$('#loadSamplesBtn').addEventListener('click', async () => { await loadSamples(); render(); await scoreAll(); });
+$('#loadSamplesBtn').addEventListener('click', async () => { await loadSamples(); render(); await (usingModel() ? scoreLiveWhereNeeded() : scoreAll()); });
 $('#scoreAllBtn').addEventListener('click', async () => { await scoreAll(); toast('Re-scored'); });
 
 // ------------------------------------------------------------------ settings dialog
@@ -489,35 +553,50 @@ function fillModels(provider, keep) {
   if (!keep || !$('#sModel').value) $('#sModel').value = PROVIDERS[provider].models[0];
   $('#sBase').placeholder = PROVIDERS[provider].baseUrl || '';
   const off = provider === 'offline';
-  ['#sModel', '#sKey', '#sBase', '#testBtn'].forEach((s) => { $(s).disabled = off; });
+  ['#sModel', '#sKey', '#sBase', '#testBtn', '#sMax'].forEach((s) => { $(s).disabled = off; });
+  $('#sEffort').disabled = provider !== 'anthropic';
 }
 $('#sProvider').innerHTML = Object.entries(PROVIDERS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
-$('#settingsBtn').addEventListener('click', () => {
+$('#sEffort').innerHTML = EFFORTS.map((e) => `<option value="${e}">${e}</option>`).join('');
+function openSettings() {
   $('#sProvider').value = S.settings.provider;
   $('#sModel').value = S.settings.model;
   $('#sKey').value = S.settings.apiKey;
   $('#sBase').value = S.settings.baseUrl;
+  $('#sEffort').value = S.settings.effort || 'high';
+  $('#sMax').value = S.settings.maxTokens || 16000;
   $('#testResult').textContent = '';
   fillModels(S.settings.provider, true);
   dlg.showModal();
-});
+  if (S.settings.provider !== 'offline' && !S.settings.apiKey) $('#sKey').focus();
+}
+$('#settingsBtn').addEventListener('click', openSettings);
 $('#sProvider').addEventListener('change', (e) => fillModels(e.target.value, false));
-const formSettings = () => ({ ...S.settings, provider: $('#sProvider').value, model: $('#sModel').value.trim(), apiKey: $('#sKey').value.trim(), baseUrl: $('#sBase').value.trim() });
+const formSettings = () => {
+  const provider = $('#sProvider').value;
+  const maxTokens = Math.max(1024, Number($('#sMax').value) || 16000);
+  return {
+    ...S.settings, provider, model: $('#sModel').value.trim(), apiKey: $('#sKey').value.trim(), baseUrl: $('#sBase').value.trim(),
+    effort: $('#sEffort').value, maxTokens, maxTokensChosen: maxTokens !== 16000, offlineChosen: provider === 'offline',
+  };
+};
 $('#testBtn').addEventListener('click', async () => {
   $('#testResult').textContent = 'Testing…';
   try {
-    const r = await callModel({ ...formSettings(), maxTokens: 20 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }] });
-    $('#testResult').textContent = `✓ Connected. Reply: ${(r.text || '').slice(0, 40)}`;
+    const r = await callModel({ ...formSettings(), maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
+    $('#testResult').textContent = `✓ Connected to ${r.model || formSettings().model}. Reply: ${(r.text || '').slice(0, 40)}`;
   } catch (e) { $('#testResult').textContent = `✗ ${e.message}`; }
 });
-dlg.addEventListener('close', () => {
+dlg.addEventListener('close', async () => {
   if (dlg.returnValue !== 'save') return;
-  const before = usingModel();
+  const before = JSON.stringify([S.settings.provider, S.settings.model, S.settings.effort, S.settings.apiKey, S.settings.baseUrl]);
   S.settings = formSettings();
   saveSettings();
   render();
-  if (S.settings.provider !== 'offline' && !S.settings.apiKey) toast('Add an API key to use the model. Staying offline for now.', 5000);
-  else if (before !== usingModel()) toast(usingModel() ? 'Model configured. Click Re-score to score with it.' : 'Switched to offline scoring.');
+  if (needsKey()) { toast('Add an API key to score with the live model. Showing the offline preview for now.', 5000); return; }
+  if (before === JSON.stringify([S.settings.provider, S.settings.model, S.settings.effort, S.settings.apiKey, S.settings.baseUrl])) return;
+  if (usingModel()) { toast(`Scoring with ${S.settings.model}…`); await scoreLiveWhereNeeded(); }
+  else { toast('Switched to offline scoring.'); await scoreAll(); }
 });
 
 // ------------------------------------------------------------------ boot
@@ -526,20 +605,23 @@ dlg.addEventListener('close', () => {
   await loadSeedMemory();
   await loadSamples();
   render();
-  if (!usingModel()) await scoreAll();
-  else {
-    // show last known scores without spending tokens
-    for (const [id, o] of S.orders) {
-      const prev = store.previousRun(id);
-      if (!prev) continue;
-      const { scoreHeuristic } = await import('./heuristic.js');
-      const { extractTimeline } = await import('./extractor.js');
-      o.timeline = extractTimeline(o.history);
-      o.result = { ...scoreHeuristic(o.timeline, store.activeMemory()), profile: o.timeline.profile };
-      o.result.summary = `Showing the offline preview. Last model score: ${prev.overallScore} (${prev.engine.model}, ${fmtDate(prev.scoredAt)}). Click Re-score to run the model.`;
-    }
-    render();
+  if (!usingModel()) {
+    await scoreAll(); // offline engine, or the offline preview until Claude is connected
+    if (needsKey() && !sessionStorage.getItem('oes.askedKey')) { sessionStorage.setItem('oes.askedKey', '1'); openSettings(); }
+    return;
   }
+  // Live model: reuse cached results, give the rest an instant offline preview, then score them live.
+  applyCache();
+  const { scoreHeuristic } = await import('./heuristic.js');
+  const { extractTimeline } = await import('./extractor.js');
+  for (const o of S.orders.values()) {
+    if (o.result) continue;
+    o.timeline = extractTimeline(o.history);
+    o.result = { ...scoreHeuristic(o.timeline, store.activeMemory()), profile: o.timeline.profile };
+    o.result.summary = `Offline preview while ${S.settings.model} scores this order…`;
+  }
+  render();
+  await scoreLiveWhereNeeded();
 })();
 
 // expose for debugging in the console

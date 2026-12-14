@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Score order-history JSON files from the command line.
-//   node cli/score.mjs samples/*.json
-//   ANTHROPIC_API_KEY=... node cli/score.mjs --provider anthropic --model claude-opus-5-5 order.json
+//   ANTHROPIC_API_KEY=... node cli/score.mjs samples/*.json      (live Claude, the default when a key is set)
+//   ANTHROPIC_API_KEY=... node cli/score.mjs --model claude-sonnet-5-5 --effort medium order.json
+//   node cli/score.mjs --provider offline samples/*.json             (heuristic, no key)
 //   OPENAI_API_KEY=... node cli/score.mjs --provider openai --model openai/gpt-oss-120b --base-url https://openrouter.ai/api/v1 order.json
 //   node cli/score.mjs --memory memory/seed-memory.json --json order.json > result.json
 import fs from 'node:fs';
@@ -13,10 +14,12 @@ const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(`--${name}`); if (i < 0) return def; const v = args[i + 1]; args.splice(i, 2); return v; };
 const flag = (name) => { const i = args.indexOf(`--${name}`); if (i < 0) return false; args.splice(i, 1); return true; };
 
-const provider = opt('provider', 'offline');
+const provider = opt('provider', process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'offline');
 const settings = {
   provider,
   model: opt('model', provider === 'openai' ? 'openai/gpt-oss-120b' : 'claude-opus-5-5'),
+  effort: opt('effort', 'high'),
+  maxTokens: Number(opt('max-tokens', 16000)),
   baseUrl: opt('base-url', ''),
   apiKey: provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.OPENAI_API_KEY,
 };
@@ -25,13 +28,15 @@ const asJson = flag('json');
 const verbose = flag('verbose');
 
 if (!args.length) {
-  console.error('usage: node cli/score.mjs [--provider offline|anthropic|openai] [--model M] [--base-url URL] [--memory file] [--json] [--verbose] <order.json>...');
+  console.error('usage: node cli/score.mjs [--provider anthropic|openai|offline] [--model M] [--effort low|medium|high|xhigh|max] [--max-tokens N] [--base-url URL] [--memory file] [--json] [--verbose] <order.json>...');
   process.exit(1);
 }
 if (provider !== 'offline' && !settings.apiKey) {
   console.error(`Set ${provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'} to use --provider ${provider}.`);
   process.exit(1);
 }
+
+if (provider === 'offline' && !asJson) console.error('Offline heuristic (no ANTHROPIC_API_KEY set). Set the key to score with live Claude.');
 
 const store = new Store();
 if (fs.existsSync(memFile)) store.importJson(fs.readFileSync(memFile, 'utf8'));

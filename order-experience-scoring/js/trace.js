@@ -88,21 +88,26 @@ export function answerOffline(question, { result, store }) {
   return `${result.summary}\n\nTry asking: "How was the score calculated?", "What happened in v3?", "Which event hurt the score most?", "Which memory rules were applied?" or "Show the evidence for the refund".`;
 }
 
-export async function answerQuestion(question, { result, store, settings, history: chat = [], fetchImpl }) {
-  if (!settings || settings.provider === 'offline' || !settings.apiKey) return { text: answerOffline(question, { result, store }), engine: 'offline' };
-  const ctx = {
-    orderId: result.orderId, profile: result.profile, baseline: result.baseline, overallScore: result.overallScore, band: result.band, summary: result.summary,
-    engine: result.engine, warnings: result.warnings,
-    events: result.events.map((e) => ({ id: e.id, version: e.version, timestamp: e.timestamp, type: e.type, title: e.title, description: e.description, impact: e.impact, rationale: e.rationale, memoryApplied: e.memoryApplied, evidence: (e.evidence || []).map((x) => ({ path: x.path, value: short(x.value) })) })),
-    memory: store.memory.map((m) => ({ ...memoryForPrompt(m), status: m.status, source: m.source })),
-    previousRuns: store.runs(result.orderId).slice(0, 3).map((r) => ({ scoredAt: r.scoredAt, overallScore: r.overallScore, engine: r.engine, events: r.events.map((e) => ({ id: e.id, impact: e.impact })) })),
-  };
-  const messages = [
-    { role: 'user', content: `SCORING CONTEXT\n${JSON.stringify(ctx)}` },
-    { role: 'assistant', content: 'Understood. I will answer only from this context and cite versions and evidence paths.' },
-    ...chat.slice(-8).map((m) => ({ role: m.role, content: m.text })),
-    { role: 'user', content: question },
-  ];
-  const resp = await callModel(settings, { system: TRACE_SYSTEM, messages }, fetchImpl);
-  return { text: resp.text || '(no answer)', engine: settings.model };
+/**
+ * Answer with the model. `thread` is the API-level conversation for this order and this scoring run
+ * (assistant turns kept exactly as the API returned them, thinking blocks included). Pass the
+ * returned thread back on the next question.
+ */
+export async function answerQuestion(question, { result, store, settings, thread = [], fetchImpl }) {
+  if (!settings || settings.provider === 'offline' || !settings.apiKey) return { text: answerOffline(question, { result, store }), engine: 'offline', thread };
+  let messages;
+  if (thread.length) {
+    messages = [...thread, { role: 'user', content: question }];
+  } else {
+    const ctx = {
+      orderId: result.orderId, profile: result.profile, baseline: result.baseline, overallScore: result.overallScore, band: result.band, summary: result.summary,
+      engine: result.engine, warnings: result.warnings,
+      events: result.events.map((e) => ({ id: e.id, version: e.version, timestamp: e.timestamp, type: e.type, title: e.title, description: e.description, impact: e.impact, rationale: e.rationale, memoryApplied: e.memoryApplied, evidence: (e.evidence || []).map((x) => ({ path: x.path, value: short(x.value) })) })),
+      memory: store.memory.map((m) => ({ ...memoryForPrompt(m), status: m.status, source: m.source })),
+      previousRuns: store.runs(result.orderId).slice(0, 3).map((r) => ({ scoredAt: r.scoredAt, overallScore: r.overallScore, engine: r.engine, events: r.events.map((e) => ({ id: e.id, impact: e.impact })) })),
+    };
+    messages = [{ role: 'user', content: `SCORING CONTEXT\n${JSON.stringify(ctx)}\n\nQUESTION\n${question}` }];
+  }
+  const resp = await callModel(settings, { system: TRACE_SYSTEM, messages, effort: 'medium' }, fetchImpl);
+  return { text: resp.text || '(no answer)', engine: resp.model || settings.model, thread: [...messages, { role: 'assistant', content: resp.assistantContent ?? resp.text ?? '' }] };
 }

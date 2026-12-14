@@ -33,12 +33,14 @@ async function scoreWithModel(history, timeline, memory, { settings, store, fetc
   }, fetchImpl);
   const out = resp.json;
   if (!out || !Array.isArray(out.events)) throw new Error('The model did not return a structured score. Try again or switch to offline mode.');
-  return mergeModelScore(history, timeline, out, settings, resp.usage);
+  return mergeModelScore(history, timeline, out, settings, resp.usage, resp.model);
 }
 
 /** Combine model output with the extracted timeline and validate grounding. Exported for tests. */
-export function mergeModelScore(history, timeline, out, settings, usage) {
+export function mergeModelScore(history, timeline, out, settings, usage, servedModel) {
   const warnings = [];
+  const model = settings.model || 'claude-opus-5-5';
+  if (servedModel && !String(servedModel).startsWith(model)) warnings.push(`Requested ${model}, but the API answered with ${servedModel} (server-side fallback).`);
   const byId = new Map(out.events.map((e) => [e.eventId, e]));
   const events = timeline.events.map((e) => {
     const s = byId.get(e.id);
@@ -75,7 +77,7 @@ export function mergeModelScore(history, timeline, out, settings, usage) {
   }
   return {
     orderId: timeline.orderId,
-    engine: { provider: settings.provider, model: settings.model },
+    engine: { provider: settings.provider, model: servedModel || model, ...(settings.provider === 'anthropic' ? { effort: settings.effort || 'high' } : {}) },
     baseline: BASELINE,
     overallScore: arithmetic,
     band: bandFor(arithmetic),

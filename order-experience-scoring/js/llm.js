@@ -1,21 +1,25 @@
 // Frontier-model providers. Runs in the browser (GitHub Pages) or in Node 18+ (CLI).
-//  - anthropic: Claude Messages API with a forced tool call for structured output
+//  - anthropic: Claude Messages API (default). Structured output via a strict tool, adaptive thinking,
+//               effort, and server-side refusal fallbacks
 //  - openai:    any OpenAI-compatible /chat/completions endpoint (e.g. gpt-oss-120b on
 //               Groq, OpenRouter, Together, or a self-hosted vLLM)
 
 export const PROVIDERS = {
-  offline: { label: 'Offline heuristic (no model)', models: ['heuristic-v1'] },
-  anthropic: { label: 'Anthropic Claude', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], baseUrl: 'https://api.anthropic.com' },
+  anthropic: { label: 'Anthropic Claude (live)', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], baseUrl: 'https://api.anthropic.com' },
   openai: { label: 'OpenAI-compatible (gpt-oss-120b, …)', models: ['openai/gpt-oss-120b', 'gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1' },
+  offline: { label: 'Offline heuristic (no model, fallback only)', models: ['heuristic-v1'] },
 };
 
-export const DEFAULT_SETTINGS = { provider: 'offline', apiKey: '', model: 'claude-opus-5-5', baseUrl: '', temperature: 0, maxTokens: 8000 };
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// Claude is the default engine. Without a key the app shows an offline preview and asks for one.
+export const DEFAULT_SETTINGS = { provider: 'anthropic', apiKey: '', model: 'claude-opus-5-5', baseUrl: '', effort: 'high', temperature: 0, maxTokens: 16000 };
 
 /**
  * Call the configured model.
  * @param {object} settings  provider settings
- * @param {object} req       { system, messages:[{role,content}], tool?: {name, description, schema} }
- * @returns {Promise<{ json?: object, text?: string, usage?: object }>}
+ * @param {object} req       { system, messages:[{role,content}], tool?: {name, description, schema}, effort? }
+ * @returns {Promise<{ json?: object, text?: string, usage?: object, model?: string, assistantContent?: any }>}
  */
 export async function callModel(settings, req, fetchImpl = globalThis.fetch) {
   if (!settings || settings.provider === 'offline') throw new Error('No model configured (offline mode).');
@@ -25,33 +29,88 @@ export async function callModel(settings, req, fetchImpl = globalThis.fetch) {
   throw new Error(`Unknown provider ${settings.provider}`);
 }
 
-async function callAnthropic(s, req, fetchImpl) {
-  const body = {
-    model: s.model || 'claude-opus-5-5',
-    max_tokens: s.maxTokens || 8000,
-    system: req.system,
-    messages: req.messages,
-  };
-  if (req.tool) {
-    body.tools = [{ name: req.tool.name, description: req.tool.description, input_schema: req.tool.schema }];
-    body.tool_choice = { type: 'tool', name: req.tool.name };
+// Current Claude models (Claude 5 family): adaptive thinking + effort; no sampling params.
+const isClaude5 = (m) => /^claude-(fable|mythos|opus|sonnet|haiku)-5/.test(m);
+// Models that accept server-side refusal fallbacks (fallbacks: "default").
+const takesFallbacks = (m) => /^claude-(fable-5|opus-5|sonnet-5-5)/.test(m);
+const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+
+/** Strict tool schemas need additionalProperties:false on every object; type unions become anyOf. */
+export function strictSchema(node) {
+  if (Array.isArray(node)) return node.map(strictSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) out[k] = k === 'properties' ? Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, strictSchema(pv)])) : strictSchema(v);
+  if (Array.isArray(out.type)) {
+    const { type, description, ...rest } = out;
+    return { ...(description ? { description } : {}), anyOf: type.map((t) => (t === 'null' ? { type: 'null' } : { type: t, ...rest })) };
   }
-  const res = await fetchImpl(`${(s.baseUrl || PROVIDERS.anthropic.baseUrl).replace(/\/$/, '')}/v1/messages`, {
-    method: 'POST',
-    headers: {
+  if (out.type === 'object') out.additionalProperties = false;
+  return out;
+}
+
+async function callAnthropic(s, req, fetchImpl) {
+  const model = s.model || 'claude-opus-5-5';
+  const url = `${(s.baseUrl || PROVIDERS.anthropic.baseUrl).replace(/\/$/, '')}/v1/messages`;
+  const opt = { strict: !!req.tool, fallbacks: takesFallbacks(model) && !s.baseUrl };
+  let messages = req.messages;
+  let nudged = false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const body = { model, max_tokens: s.maxTokens || 16000, system: req.system, messages };
+    if (isClaude5(model)) {
+      body.thinking = { type: 'adaptive' };
+      body.output_config = { effort: req.effort || s.effort || 'high' };
+    }
+    if (req.tool) {
+      // Forced tool_choice is rejected by Claude Opus 5.5 / Sonnet 5.5: use auto, name the tool in
+      // the prompt, and let strict mode guarantee schema-valid arguments.
+      body.tools = [{ name: req.tool.name, description: req.tool.description, input_schema: opt.strict ? strictSchema(req.tool.schema) : req.tool.schema, ...(opt.strict ? { strict: true } : {}) }];
+      body.tool_choice = { type: 'auto', disable_parallel_tool_use: true };
+    }
+    const headers = {
       'content-type': 'application/json',
       'x-api-key': s.apiKey,
       'anthropic-version': '2023-06-01',
       // required for calls straight from a browser (the key never leaves the user's machine)
       'anthropic-dangerous-direct-browser-access': 'true',
-    },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${data?.error?.message || res.statusText}`);
-  const toolUse = (data.content || []).find((c) => c.type === 'tool_use');
-  const text = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
-  return { json: toolUse?.input, text, usage: data.usage };
+    };
+    if (opt.fallbacks) {
+      // If Claude's safety classifiers decline the request, the API re-runs it on Anthropic's
+      // recommended fallback model instead of returning a refusal.
+      headers['anthropic-beta'] = FALLBACK_BETA;
+      body.fallbacks = 'default';
+    }
+    const res = await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || res.statusText;
+      // degrade gracefully if an account or model does not take an optional feature
+      if (res.status === 400 && opt.fallbacks && /fallback|beta/i.test(msg)) { opt.fallbacks = false; continue; }
+      if (res.status === 400 && opt.strict && /strict|schema/i.test(msg)) { opt.strict = false; continue; }
+      throw new Error(`Anthropic API ${res.status}: ${msg}`);
+    }
+    const content = data.content || [];
+    if (data.stop_reason === 'refusal') {
+      const cat = data.stop_details?.category;
+      throw new Error(`Claude declined this request${cat ? ` (${cat})` : ''}. Try again, or use the offline engine for this order.`);
+    }
+    const toolUse = content.find((c) => c.type === 'tool_use' && (!req.tool || c.name === req.tool.name));
+    const text = content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+    if (req.tool && !toolUse) {
+      if (data.stop_reason === 'max_tokens') throw new Error(`Claude ran out of output tokens (max_tokens ${body.max_tokens}) before finishing. Raise "Max output tokens" in Settings or lower the effort.`);
+      const parsed = safeJson(text);
+      if (parsed) return { json: parsed, text, usage: data.usage, model: data.model, assistantContent: content };
+      if (!nudged) {
+        // tool_choice auto does not guarantee a call: ask once more, replaying the reply unchanged
+        nudged = true;
+        messages = [...messages, { role: 'assistant', content }, { role: 'user', content: `Submit your result now by calling the ${req.tool.name} tool.` }];
+        continue;
+      }
+    }
+    if (!req.tool && data.stop_reason === 'max_tokens' && !text) throw new Error(`Claude ran out of output tokens (max_tokens ${body.max_tokens}). Raise "Max output tokens" in Settings.`);
+    return { json: toolUse?.input, text, usage: data.usage, model: data.model, assistantContent: content };
+  }
+  throw new Error('Claude did not return a structured result. Try again.');
 }
 
 async function callOpenAI(s, req, fetchImpl) {
@@ -77,7 +136,7 @@ async function callOpenAI(s, req, fetchImpl) {
   let json;
   if (call) json = typeof call === 'string' ? safeJson(call) : call;
   else if (req.tool) json = safeJson(msg.content || '');
-  return { json, text: msg.content || '', usage: data.usage };
+  return { json, text: msg.content || '', usage: data.usage, model: data.model, assistantContent: msg.content || '' };
 }
 
 /** Parse the first JSON object in a string (tolerates code fences / prose around it). */

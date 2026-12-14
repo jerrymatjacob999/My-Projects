@@ -43,7 +43,7 @@
   <dialog id="settingsDlg" class="dialog">
     <form method="dialog" id="settingsForm">
       <h2>Scoring engine</h2>
-      <p class="muted">The frontier model reads the order history and scores each event, using memory learned from gated feedback. Offline mode uses the transparent heuristic engine, so the app works without a key.</p>
+      <p class="muted">Claude reads the order history and scores each event live, using memory learned from gated feedback. Paste your Anthropic API key (console.anthropic.com → API keys). The offline heuristic is only a fallback for when no key is set.</p>
       <label>Provider
         <select name="provider" id="sProvider"></select>
       </label>
@@ -54,6 +54,14 @@
       <label>API key
         <input name="apiKey" id="sKey" type="password" autocomplete="off" placeholder="Stored only in this browser (localStorage)" />
       </label>
+      <div class="row2">
+        <label>Effort <span class="muted">(how hard Claude thinks)</span>
+          <select name="effort" id="sEffort"></select>
+        </label>
+        <label>Max output tokens
+          <input name="maxTokens" id="sMax" type="number" min="1024" step="any" />
+        </label>
+      </div>
       <label>Base URL <span class="muted">(optional; for OpenAI-compatible use e.g. https://api.groq.com/openai/v1)</span>
         <input name="baseUrl" id="sBase" autocomplete="off" />
       </label>
@@ -62,7 +70,7 @@
       <div class="dialog-actions">
         <button type="button" class="btn ghost" id="testBtn">Test connection</button>
         <span class="spacer"></span>
-        <button value="cancel" class="btn ghost">Cancel</button>
+        <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
         <button value="save" class="btn primary" id="saveSettings">Save</button>
       </div>
     </form>
