@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scoreOrder } from '../js/scorer.js';
 import { Store } from '../js/memory.js';
-import { evaluateFeedback, resolveReview, detectDirection, inferCondition } from '../js/gate.js';
+import { evaluateFeedback, resolveReview, detectDirection, inferCondition, detectMagnitude } from '../js/gate.js';
 import { answerOffline } from '../js/trace.js';
 import { loadSample } from './helpers.mjs';
 
@@ -121,7 +121,22 @@ test('direction: "cost an extra" is harsher; "earn/worth another" is more credit
   assert.equal(detectDirection('A late journey should lose 2 points, not gain'), -1);
 });
 
-test('journey-completion feedback about disruptions keeps that condition', () => {
+test('conditions are kept for disruption journeys and refund timeliness', () => {
   assert.deepEqual(inferCondition('A journey completed after a disruption should lose 2 points', 'JOURNEY_COMPLETED'), { fact: 'afterDisruption', equals: true });
   assert.equal(inferCondition('Completed journeys should earn 2 more points', 'JOURNEY_COMPLETED'), null);
+  assert.deepEqual(inferCondition('Refunds processed within the quoted timeline should add 2 points', 'REFUND'), { fact: 'withinQuotedTimeline', equals: true });
+  assert.deepEqual(inferCondition('Late refunds should cost an extra 4 points', 'REFUND'), { fact: 'withinQuotedTimeline', equals: false });
+});
+
+test('points are not confused with money or durations; unknown amounts are ungrounded', async () => {
+  assert.equal(detectMagnitude('The lounge refund of 300 USD at v6 should earn 3 more points'), 3);
+  assert.equal(detectMagnitude('Buying a bag after booking should earn 1 more point'), 1);
+  assert.equal(detectMagnitude('Delays longer than 5 hours should cost an extra 3 points'), 3);
+  assert.equal(detectMagnitude('Refunds within the quote should add another 2 points: 6 days against a quoted 10'), 2);
+  const history = loadSample('refund-within-quoted-timeline.json');
+  const store = new Store();
+  const { result } = await scoreOrder(history, { store });
+  const fb = await evaluateFeedback({ eventId: 'v6-e6', text: 'The lounge refund of 300 USD at v6 should earn 3 more points.' }, { history, result, store });
+  assert.equal(fb.decision, 'REJECTED');
+  assert.match(fb.checks.grounded.reason, /300 USD/);
 });
