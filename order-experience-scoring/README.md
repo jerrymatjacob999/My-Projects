@@ -164,6 +164,24 @@ order, event, reviewer). You can retire, delete, export and import items. Commit
 `memory/seed-memory.json` and every user loads it on first visit. That way learned behaviour is
 reviewed in pull requests like code.
 
+**Mock memory for demos:** `memory/mock-memory.json` holds **100 memory items**
+(`MEM-0101`…`MEM-0200`) and the 111 feedback entries behind them:
+
+- **86 items learned on other orders** (Sep–Nov 2026, `judge: mock data`). These orders are not
+  loaded in the app. The file has 45 active rules across 26 event types, with graduated thresholds
+  (delays ≥ 5h/10h/15h, 4th and 6th calls, refunds ≥ 30/60 days). It also has 11 retired rules:
+  4 retired by a reviewer approving a contradiction, the others by hand. There are 44 one-off
+  exemplars (32 event-level, 12 overall). These rules use event types or conditions that don't
+  occur on the five sample orders, so they don't change those scores.
+- **14 items from feedback on the five sample orders** (from 23 Nov), run through the app's real
+  gate. That feedback also includes rejections (vague, ungrounded `AX999` and `300 USD`,
+  duplicate), an approved contradiction, and one contradiction still waiting for review.
+
+To load it: **Memory → Import memory JSON**, then **Re-score all orders with current memory**.
+The ids don't clash with memory you made yourself, because yours start at `MEM-0001`. Offline
+scores move from 51/70/83/86/88 to 45/67/85/90/92. All 89 active items are sent with every
+model call, which adds roughly 8–10k input tokens per scoring request.
+
 ---
 
 ## Files
@@ -181,6 +199,7 @@ js/trace.js                  traceability Q&A
 js/chart.js                  score waterfall (SVG)
 samples/                     synthetic order histories
 memory/seed-memory.json      versioned memory shipped with the app
+memory/mock-memory.json      demo memory + feedback log to import from the Memory tab
 cli/score.mjs, cli/serve.mjs command-line scoring, local server
 tests/                       node:test suite (model APIs mocked)
 ```

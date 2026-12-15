@@ -30,8 +30,8 @@ const TYPE_KEYWORDS = [
   ['CASE_CLOSED', /case clos/i],
 ];
 
-const NEG_STRONG = /(increase|raise|bigger|larger|higher|heavier|more)\s+(the\s+)?(penalt|deduction|drop|negative)|penali[sz]e[ds]?\s+(more|harder|heavily|further)|harsher|stricter|too (generous|lenient|high|soft|positive)|cost more|should (lose|hurt|count against)|more negative|overrat/i;
-const POS = /(penali[sz]e[ds]?|deduct(ed)?)\s+less|less (harsh|negative|severe|penal)|(shouldn'?t|should not|not)\s+be\s+penali|too (harsh|severe|strict|low|negative|punitive)|reward|more credit|give (more )?credit|boost|more positive|underrat|(increase|raise)\s+(the\s+)?(score|impact|credit|points|reward)|count (more )?in (the|their) favou?r/i;
+const NEG_STRONG = /(increase|raise|bigger|larger|higher|heavier|more)\s+(the\s+)?(penalt|deduction|drop|negative)|penali[sz]e[ds]?\s+(more|harder|heavily|further)|harsher|stricter|too (generous|lenient|high|soft|positive)|cost more|costs? (an? )?(extra|further|additional|another)\b|should (lose|hurt|count against)|more negative|overrat/i;
+const POS = /(penali[sz]e[ds]?|deduct(ed)?)\s+less|less (harsh|negative|severe|penal)|(shouldn'?t|should not|not)\s+be\s+penali|too (harsh|severe|strict|low|negative|punitive)|reward|more credit|give (more )?credit|boost|more positive|underrat|(increase|raise)\s+(the\s+)?(score|impact|credit|points|reward)|count (more )?in (the|their) favou?r|\b(earn|add|gain|worth|get)s?\s+(?:(?:an?|another|extra|further|additional|more)\s+)*(?:\d+(?:\.\d+)?\s*)?(?:(?:extra|further|additional|more)\s+)?(points?|pts)\b|points? back/i;
 const NEG_WEAK = /penali[sz]|reduce|lower|decrease|deduct|negative/i;
 const POS_WEAK = /increase|raise|higher|credit|positive/i;
 const VAGUE = /^(this |the )?(score )?(is |looks |seems )?(wrong|bad|off|not right|incorrect|weird|too (high|low))\.?$/i;
@@ -74,13 +74,17 @@ export function inferCondition(text, eventType) {
     if (/threshold/i.test(text)) return { fact: 'exceedsPolicyThreshold', equals: true };
   }
   if (eventType === 'REFUND' && /late|outside|beyond|delayed/i.test(text)) return { fact: 'withinQuotedTimeline', equals: false };
+  if (eventType === 'REFUND' && /within (the )?quoted|on time/i.test(text)) return { fact: 'withinQuotedTimeline', equals: true };
   if (eventType === 'REBOOKED' && /voluntar|customer[- ]request|own request/i.test(text)) return { fact: 'voluntary', equals: true };
+  if (eventType === 'JOURNEY_COMPLETED' && /after (a |the )?disruption|disrupted|despite (a |the )?disruption/i.test(text)) return { fact: 'afterDisruption', equals: true };
   return null;
 }
 
 export function detectMagnitude(text) {
-  const m = text.match(/(?:by|of|another|extra|additional)\s+(\d+(?:\.\d+)?)\s*(?:points?|pts)?|(\d+(?:\.\d+)?)\s*(?:points?|pts)\b/i);
-  return m ? Number(m[1] || m[2]) : null;
+  // ignore money, durations and percentages so "a refund of 300 USD" or "5 hours" is never read as points
+  const t = String(text).replace(/\b(?:USD|EUR|GBP|INR)\s?\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s?(?:USD|EUR|GBP|INR|%|hours?\b|hrs?\b|h\b|minutes?\b|mins?\b|days?\b|weeks?\b)/gi, ' ');
+  const m = t.match(/(\d+(?:\.\d+)?)\s*(?:(?:more|extra|further|additional|fewer|less)\s+)?(?:points?|pts)\b/i) || t.match(/(?:by|of|another|extra|additional|further)\s+(\d+(?:\.\d+)?)/i);
+  return m ? Number(m[1]) : null;
 }
 
 /** Deterministic gate. */
@@ -110,7 +114,7 @@ export function deterministicGate(fb, { history, result, memory }) {
   for (const m of text.matchAll(/\b([A-Z]{2}\d{2,4})\b/g)) if (!flights.has(m[1]) && !vocab.values.has(m[1])) unresolved.push(`flight ${m[1]}`);
   for (const m of text.matchAll(/\b([A-Z]{2,}[A-Z0-9-]*\d{3,}[A-Z0-9-]*)\b/g)) if (!/^[A-Z]{2}\d{2,4}$/.test(m[1]) && !/^MEM-/.test(m[1]) && !vocab.values.has(m[1]) && !result.orderId?.includes(m[1])) unresolved.push(`code ${m[1]}`);
   for (const m of text.matchAll(/\b([a-z]+[A-Z][A-Za-z]+)\b/g)) if (!vocab.keys.has(m[1])) unresolved.push(`field ${m[1]}`);
-  for (const m of text.matchAll(/\b(?:USD|EUR|GBP|INR)\s?(\d+(?:\.\d+)?)/g)) if (!vocab.values.has(String(Number(m[1])))) unresolved.push(`amount ${m[0]}`);
+  for (const m of text.matchAll(/\b(?:USD|EUR|GBP|INR)\s?(\d+(?:\.\d+)?)|\b(\d+(?:\.\d+)?)\s?(?:USD|EUR|GBP|INR)\b/g)) if (!vocab.values.has(String(Number(m[1] ?? m[2])))) unresolved.push(`amount ${m[0]}`);
   if (fb.eventId && !event) unresolved.push(`event ${fb.eventId}`);
   const anchor = event ? `event ${event.id} (${event.title})` : eventType && typesOnOrder.has(eventType) ? `${EVENT_TYPES[eventType]?.label || eventType} events on this order` : hasSuggestedOverall ? 'the overall score' : null;
   const groundedPass = !!anchor && unresolved.length === 0;
