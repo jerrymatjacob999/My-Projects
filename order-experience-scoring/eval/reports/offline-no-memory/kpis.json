@@ -1,0 +1,4217 @@
+{
+ "meta": {
+  "name": "offline-no-memory",
+  "dataset": "synthetic_order_histories_1000.zip",
+  "datasetOrders": 1000,
+  "sample": "all",
+  "memory": "none",
+  "model": "heuristic-v1",
+  "effort": null,
+  "estimateUsd": 0,
+  "engine": "offline/heuristic-v1",
+  "trials": 3,
+  "perturbations": [
+   "rename",
+   "shift",
+   "reid"
+  ],
+  "judge": null,
+  "seed": 7,
+  "startedAt": "2026-12-15T09:32:04.383Z",
+  "finishedAt": "2026-12-15T09:32:14.943Z",
+  "spentUsd": 0,
+  "stoppedByBudget": false,
+  "orders": 1000,
+  "failures": 820,
+  "controls": 180,
+  "scenarios": 56,
+  "baseline": null,
+  "generatedAt": "2026-12-15T09:32:36.441Z"
+ },
+ "kpis": [
+  {
+   "id": "accuracy",
+   "n": 1,
+   "name": "Accuracy",
+   "main": true,
+   "question": "Does the score separate failed experiences from good ones at the decision threshold?",
+   "value": 0.6439024390243903,
+   "display": "64.4%",
+   "label": "balanced accuracy",
+   "metrics": {
+    "threshold": 70,
+    "accuracy": 0.544,
+    "balancedAccuracy": 0.644,
+    "precision": 0.917,
+    "recall": 0.488,
+    "specificity": 0.8,
+    "f1": 0.637,
+    "tp": 400,
+    "fn": 420,
+    "fp": 36,
+    "tn": 144,
+    "bestThreshold": 66,
+    "bestBalancedAccuracy": 0.657
+   },
+   "byCategory": [
+    {
+     "key": "Order creation",
+     "n": 60,
+     "label": "FAILURE",
+     "correct": 0,
+     "rate": 0
+    },
+    {
+     "key": "Process and system faults",
+     "n": 60,
+     "label": "FAILURE",
+     "correct": 12,
+     "rate": 0.2
+    },
+    {
+     "key": "Servicing and communication conduct",
+     "n": 80,
+     "label": "FAILURE",
+     "correct": 29,
+     "rate": 0.3625
+    },
+    {
+     "key": "Settlement and money faults",
+     "n": 160,
+     "label": "FAILURE",
+     "correct": 60,
+     "rate": 0.375
+    },
+    {
+     "key": "Order item and fulfilment state faults",
+     "n": 100,
+     "label": "FAILURE",
+     "correct": 40,
+     "rate": 0.4
+    },
+    {
+     "key": "Involuntary disruption",
+     "n": 160,
+     "label": "FAILURE",
+     "correct": 88,
+     "rate": 0.55
+    },
+    {
+     "key": "No fault (near-miss control)",
+     "n": 180,
+     "label": "CONTROL",
+     "correct": 144,
+     "rate": 0.8
+    },
+    {
+     "key": "Entitlement carry-over failures",
+     "n": 140,
+     "label": "FAILURE",
+     "correct": 117,
+     "rate": 0.8357142857142857
+    },
+    {
+     "key": "Regulatory and duty-of-care exposure",
+     "n": 60,
+     "label": "FAILURE",
+     "correct": 54,
+     "rate": 0.9
+    }
+   ],
+   "perTrial": [
+    {
+     "trial": 1,
+     "n": 1000,
+     "accuracy": 0.544
+    },
+    {
+     "trial": 2,
+     "n": 1000,
+     "accuracy": 0.544
+    },
+    {
+     "trial": 3,
+     "n": 1000,
+     "accuracy": 0.544
+    }
+   ],
+   "status": "fail",
+   "threshold": {
+    "metric": "balancedAccuracy",
+    "pass": 0.85,
+    "warn": 0.7,
+    "higherIsBetter": true,
+    "also": [
+     {
+      "metric": "recall",
+      "pass": 0.85,
+      "warn": 0.7,
+      "higherIsBetter": true
+     },
+     {
+      "metric": "specificity",
+      "pass": 0.85,
+      "warn": 0.7,
+      "higherIsBetter": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "drift",
+   "n": 2,
+   "name": "Score drift",
+   "main": true,
+   "question": "Did scores move against the baseline run, across trials, or over time?",
+   "metrics": {
+    "trialDrift": 0,
+    "temporalSlopePer30d": -0.003,
+    "maxMonthResidual": 0.66
+   },
+   "trialMeans": [
+    {
+     "trial": 1,
+     "mean": 72.29
+    },
+    {
+     "trial": 2,
+     "mean": 72.29
+    },
+    {
+     "trial": 3,
+     "mean": 72.29
+    }
+   ],
+   "byMonth": [
+    {
+     "key": "2026-05",
+     "n": 154,
+     "residual": -0.24
+    },
+    {
+     "key": "2026-06",
+     "n": 199,
+     "residual": -0.1
+    },
+    {
+     "key": "2026-07",
+     "n": 217,
+     "residual": 0.66
+    },
+    {
+     "key": "2026-08",
+     "n": 216,
+     "residual": -0.16
+    },
+    {
+     "key": "2026-09",
+     "n": 139,
+     "residual": -0.28
+    },
+    {
+     "key": "2026-10",
+     "n": 69,
+     "residual": -0.12
+    },
+    {
+     "key": "2026-11",
+     "n": 6,
+     "residual": -0.47
+    }
+   ],
+   "value": null,
+   "display": "no baseline",
+   "label": "run with --baseline to measure",
+   "status": "not_measured",
+   "threshold": {
+    "metric": "meanAbsDelta",
+    "pass": 2,
+    "warn": 5,
+    "higherIsBetter": false,
+    "also": [
+     {
+      "metric": "bandChangeRate",
+      "pass": 0.05,
+      "warn": 0.1,
+      "higherIsBetter": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "repeatability",
+   "n": 3,
+   "name": "Repeatability",
+   "main": true,
+   "question": "Does the same order get the same score when it is scored again?",
+   "value": 0,
+   "display": "0 pts",
+   "label": "mean SD across trials",
+   "metrics": {
+    "ordersWithRepeats": 1000,
+    "trialsPerOrder": 3,
+    "meanSd": 0,
+    "p95Sd": 0,
+    "maxRange": 0,
+    "identicalRate": 1,
+    "bandFlipRate": 0,
+    "verdictFlipRate": 0,
+    "repeatabilityCoefficient": 0,
+    "icc": 1,
+    "eventImpactMeanSd": 0
+   },
+   "byScenario": [
+    {
+     "key": "G3",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "H4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N08",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N01",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "G1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N15",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "F3",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C6",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "A2",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "H5",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "F5",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E8",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "D2",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N10",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N12",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N06",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "A3",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "F1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B6",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E6",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N07",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N04",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "H1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C5",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C2",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C7",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B3",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E5",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "G4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N02",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "D1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B8",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N11",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E7",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "A4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N09",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N05",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N13",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "C3",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B5",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E2",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "D4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E4",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "D6",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B7",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "D5",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "E3",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B1",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "B2",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N03",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "N14",
+     "label": "CONTROL",
+     "n": 12,
+     "meanSd": 0,
+     "bandFlips": 0
+    },
+    {
+     "key": "F2",
+     "label": "FAILURE",
+     "n": 20,
+     "meanSd": 0,
+     "bandFlips": 0
+    }
+   ],
+   "histogram": [
+    {
+     "lo": 0,
+     "hi": 0.01,
+     "n": 1000
+    },
+    {
+     "lo": 0.01,
+     "hi": 0.5,
+     "n": 0
+    },
+    {
+     "lo": 0.5,
+     "hi": 1,
+     "n": 0
+    },
+    {
+     "lo": 1,
+     "hi": 1.5,
+     "n": 0
+    },
+    {
+     "lo": 1.5,
+     "hi": 2,
+     "n": 0
+    },
+    {
+     "lo": 2,
+     "hi": 3,
+     "n": 0
+    },
+    {
+     "lo": 3,
+     "hi": 5,
+     "n": 0
+    },
+    {
+     "lo": 5,
+     "hi": 8,
+     "n": 0
+    },
+    {
+     "lo": 8,
+     "hi": 100,
+     "n": 0
+    }
+   ],
+   "unstable": [],
+   "status": "pass",
+   "threshold": {
+    "metric": "meanSd",
+    "pass": 1.5,
+    "warn": 3,
+    "higherIsBetter": false,
+    "also": [
+     {
+      "metric": "bandFlipRate",
+      "pass": 0.02,
+      "warn": 0.05,
+      "higherIsBetter": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "consistency",
+   "n": 4,
+   "name": "Scenario consistency",
+   "question": "Do orders of the same scenario get similar scores?",
+   "value": 2.085,
+   "display": "2.09 pts",
+   "label": "median within-scenario SD",
+   "metrics": {
+    "scenarios": 56,
+    "medianScenarioSd": 2.09,
+    "worstScenarioSd": 13.33,
+    "meanModalBandShare": 0.856,
+    "varianceExplainedByScenario": 0.865
+   },
+   "byScenario": [
+    {
+     "key": "F2",
+     "label": "FAILURE",
+     "name": "Repeat contact on an unresolved issue",
+     "n": 20,
+     "mean": 74,
+     "sd": 13.33,
+     "min": 50,
+     "max": 87,
+     "iqr": 25.5,
+     "modalBandShare": 0.45
+    },
+    {
+     "key": "F3",
+     "label": "FAILURE",
+     "name": "Inconsistent information given across contacts",
+     "n": 20,
+     "mean": 79.2,
+     "sd": 12.07,
+     "min": 59,
+     "max": 88,
+     "iqr": 10.25,
+     "modalBandShare": 0.4
+    },
+    {
+     "key": "E3",
+     "label": "FAILURE",
+     "name": "Fee charged that policy waives",
+     "n": 20,
+     "mean": 63.7,
+     "sd": 11.16,
+     "min": 53,
+     "max": 84,
+     "iqr": 22,
+     "modalBandShare": 0.7
+    },
+    {
+     "key": "F1",
+     "label": "FAILURE",
+     "name": "Commitment made and missed",
+     "n": 20,
+     "mean": 74.8,
+     "sd": 11.14,
+     "min": 58,
+     "max": 88,
+     "iqr": 21.75,
+     "modalBandShare": 0.6
+    },
+    {
+     "key": "G3",
+     "label": "FAILURE",
+     "name": "Queue or workflow not worked",
+     "n": 20,
+     "mean": 71.5,
+     "sd": 10.71,
+     "min": 59,
+     "max": 88,
+     "iqr": 20.5,
+     "modalBandShare": 0.6
+    },
+    {
+     "key": "F5",
+     "label": "FAILURE",
+     "name": "Notification sent to an unreachable contact number",
+     "n": 20,
+     "mean": 68.3,
+     "sd": 9.15,
+     "min": 59,
+     "max": 88,
+     "iqr": 12.75,
+     "modalBandShare": 0.6
+    },
+    {
+     "key": "C7",
+     "label": "FAILURE",
+     "name": "Meal or dietary service not carried",
+     "n": 20,
+     "mean": 68.7,
+     "sd": 8.13,
+     "min": 59,
+     "max": 76,
+     "iqr": 16.25,
+     "modalBandShare": 0.6
+    },
+    {
+     "key": "E6",
+     "label": "FAILURE",
+     "name": "Compensation already granted for the same event",
+     "n": 20,
+     "mean": 74.4,
+     "sd": 6.95,
+     "min": 64,
+     "max": 88,
+     "iqr": 9.75,
+     "modalBandShare": 0.7
+    },
+    {
+     "key": "E1",
+     "label": "FAILURE",
+     "name": "Refund past committed timeline",
+     "n": 20,
+     "mean": 70.6,
+     "sd": 6,
+     "min": 67,
+     "max": 85,
+     "iqr": 2,
+     "modalBandShare": 0.85
+    },
+    {
+     "key": "B4",
+     "label": "FAILURE",
+     "name": "Connection broken",
+     "n": 20,
+     "mean": 67.4,
+     "sd": 4.36,
+     "min": 61,
+     "max": 75,
+     "iqr": 4.75,
+     "modalBandShare": 0.75
+    },
+    {
+     "key": "C4",
+     "label": "FAILURE",
+     "name": "Seat assignment lost",
+     "n": 20,
+     "mean": 69.5,
+     "sd": 3.91,
+     "min": 63,
+     "max": 78,
+     "iqr": 6,
+     "modalBandShare": 0.55
+    },
+    {
+     "key": "H4",
+     "label": "FAILURE",
+     "name": "Document or visa validity broken by reroute",
+     "n": 20,
+     "mean": 51.2,
+     "sd": 3.66,
+     "min": 48,
+     "max": 56,
+     "iqr": 7,
+     "modalBandShare": 0.55
+    },
+    {
+     "key": "B2",
+     "label": "FAILURE",
+     "name": "Flight cancellation",
+     "n": 20,
+     "mean": 62.4,
+     "sd": 3.49,
+     "min": 59,
+     "max": 69,
+     "iqr": 6,
+     "modalBandShare": 1
+    },
+    {
+     "key": "B5",
+     "label": "FAILURE",
+     "name": "Involuntary cabin or product downgrade",
+     "n": 20,
+     "mean": 88.5,
+     "sd": 3.3,
+     "min": 84,
+     "max": 94,
+     "iqr": 6,
+     "modalBandShare": 0.7
+    },
+    {
+     "key": "E7",
+     "label": "FAILURE",
+     "name": "Authorisation expired before settlement",
+     "n": 20,
+     "mean": 81.4,
+     "sd": 3.12,
+     "min": 78,
+     "max": 86,
+     "iqr": 5,
+     "modalBandShare": 0.75
+    },
+    {
+     "key": "B1",
+     "label": "FAILURE",
+     "name": "Schedule change beyond threshold",
+     "n": 20,
+     "mean": 67.6,
+     "sd": 3.12,
+     "min": 61,
+     "max": 74,
+     "iqr": 4,
+     "modalBandShare": 0.65
+    },
+    {
+     "key": "C5",
+     "label": "FAILURE",
+     "name": "Loyalty entitlement not applied to the new product",
+     "n": 20,
+     "mean": 54.3,
+     "sd": 3.01,
+     "min": 52,
+     "max": 60,
+     "iqr": 5,
+     "modalBandShare": 1
+    },
+    {
+     "key": "B8",
+     "label": "FAILURE",
+     "name": "Overnight or unsociable rebook",
+     "n": 20,
+     "mean": 58.8,
+     "sd": 2.97,
+     "min": 56,
+     "max": 63,
+     "iqr": 6,
+     "modalBandShare": 1
+    },
+    {
+     "key": "C6",
+     "label": "FAILURE",
+     "name": "Fare attribute silently changed",
+     "n": 20,
+     "mean": 58.6,
+     "sd": 2.84,
+     "min": 56,
+     "max": 63,
+     "iqr": 5.25,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N04",
+     "label": "CONTROL",
+     "name": "Change fee correctly waived under disruption waiver",
+     "n": 12,
+     "mean": 82.9,
+     "sd": 2.84,
+     "min": 81,
+     "max": 87,
+     "iqr": 5.25,
+     "modalBandShare": 0.667
+    },
+    {
+     "key": "E8",
+     "label": "FAILURE",
+     "name": "Involuntary change repriced as voluntary",
+     "n": 20,
+     "mean": 65.4,
+     "sd": 2.7,
+     "min": 63,
+     "max": 69,
+     "iqr": 5,
+     "modalBandShare": 1
+    },
+    {
+     "key": "D4",
+     "label": "FAILURE",
+     "name": "Reissue not performed after involuntary change",
+     "n": 20,
+     "mean": 58.7,
+     "sd": 2.62,
+     "min": 57,
+     "max": 63,
+     "iqr": 4.25,
+     "modalBandShare": 1
+    },
+    {
+     "key": "H5",
+     "label": "FAILURE",
+     "name": "Duty of care not provided",
+     "n": 20,
+     "mean": 57.5,
+     "sd": 2.37,
+     "min": 56,
+     "max": 62,
+     "iqr": 4.25,
+     "modalBandShare": 1
+    },
+    {
+     "key": "B6",
+     "label": "FAILURE",
+     "name": "Involuntary reroute",
+     "n": 20,
+     "mean": 55.5,
+     "sd": 2.33,
+     "min": 53,
+     "max": 59,
+     "iqr": 4,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N09",
+     "label": "CONTROL",
+     "name": "Denied boarding with single compensation and care",
+     "n": 12,
+     "mean": 80.9,
+     "sd": 2.31,
+     "min": 79,
+     "max": 85,
+     "iqr": 1.25,
+     "modalBandShare": 0.833
+    },
+    {
+     "key": "N07",
+     "label": "CONTROL",
+     "name": "Voluntary change with fee correctly charged",
+     "n": 12,
+     "mean": 80.5,
+     "sd": 2.24,
+     "min": 79,
+     "max": 84,
+     "iqr": 4,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N13",
+     "label": "CONTROL",
+     "name": "Overnight rebook with hotel and meals provided",
+     "n": 12,
+     "mean": 57.9,
+     "sd": 2.15,
+     "min": 57,
+     "max": 63,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N02",
+     "label": "CONTROL",
+     "name": "Cancellation rebooked with all services carried over",
+     "n": 12,
+     "mean": 65.4,
+     "sd": 2.11,
+     "min": 61,
+     "max": 67,
+     "iqr": 0.25,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N10",
+     "label": "CONTROL",
+     "name": "EU261/UK261 delay proactively assessed and paid",
+     "n": 12,
+     "mean": 71.7,
+     "sd": 2.06,
+     "min": 70,
+     "max": 74,
+     "iqr": 4,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N05",
+     "label": "CONTROL",
+     "name": "Goodwill voucher issued once and remains valid",
+     "n": 12,
+     "mean": 72.3,
+     "sd": 2.06,
+     "min": 70,
+     "max": 74,
+     "iqr": 4,
+     "modalBandShare": 1
+    },
+    {
+     "key": "C3",
+     "label": "FAILURE",
+     "name": "Special assistance dropped or left unconfirmed",
+     "n": 20,
+     "mean": 53.8,
+     "sd": 2.04,
+     "min": 52,
+     "max": 56,
+     "iqr": 4,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N01",
+     "label": "CONTROL",
+     "name": "Delay below policy threshold, handled normally",
+     "n": 12,
+     "mean": 73.7,
+     "sd": 2.02,
+     "min": 70,
+     "max": 77,
+     "iqr": 0.75,
+     "modalBandShare": 1
+    },
+    {
+     "key": "G4",
+     "label": "FAILURE",
+     "name": "Data quality defect affecting fulfilment",
+     "n": 20,
+     "mean": 85.4,
+     "sd": 1.96,
+     "min": 84,
+     "max": 88,
+     "iqr": 4,
+     "modalBandShare": 0.65
+    },
+    {
+     "key": "B7",
+     "label": "FAILURE",
+     "name": "Denied boarding or oversale",
+     "n": 20,
+     "mean": 81.4,
+     "sd": 1.96,
+     "min": 80,
+     "max": 84,
+     "iqr": 4,
+     "modalBandShare": 1
+    },
+    {
+     "key": "H1",
+     "label": "FAILURE",
+     "name": "Disruption compensation obligation unassessed",
+     "n": 20,
+     "mean": 67.2,
+     "sd": 1.88,
+     "min": 66,
+     "max": 70,
+     "iqr": 4,
+     "modalBandShare": 0.7
+    },
+    {
+     "key": "D1",
+     "label": "FAILURE",
+     "name": "Order item unconfirmed beyond SLA",
+     "n": 20,
+     "mean": 86,
+     "sd": 1.84,
+     "min": 84,
+     "max": 89,
+     "iqr": 2,
+     "modalBandShare": 0.8
+    },
+    {
+     "key": "N11",
+     "label": "CONTROL",
+     "name": "Payment settled before ticketing, journey completed",
+     "n": 12,
+     "mean": 85,
+     "sd": 1.81,
+     "min": 84,
+     "max": 88,
+     "iqr": 1,
+     "modalBandShare": 0.75
+    },
+    {
+     "key": "N03",
+     "label": "CONTROL",
+     "name": "Refund completed within quoted timeline",
+     "n": 12,
+     "mean": 86,
+     "sd": 1.04,
+     "min": 85,
+     "max": 87,
+     "iqr": 2,
+     "modalBandShare": 1
+    },
+    {
+     "key": "G1",
+     "label": "FAILURE",
+     "name": "Partner retry loop without resolution",
+     "n": 20,
+     "mean": 85.3,
+     "sd": 0.98,
+     "min": 84,
+     "max": 86,
+     "iqr": 2,
+     "modalBandShare": 0.65
+    },
+    {
+     "key": "D2",
+     "label": "FAILURE",
+     "name": "Partner fulfilment status unretrievable",
+     "n": 20,
+     "mean": 85.3,
+     "sd": 0.98,
+     "min": 84,
+     "max": 86,
+     "iqr": 2,
+     "modalBandShare": 0.65
+    },
+    {
+     "key": "A2",
+     "label": "FAILURE",
+     "name": "Order created without settled payment",
+     "n": 20,
+     "mean": 78.6,
+     "sd": 0.94,
+     "min": 78,
+     "max": 80,
+     "iqr": 2,
+     "modalBandShare": 1
+    },
+    {
+     "key": "A3",
+     "label": "FAILURE",
+     "name": "Service sold that the operating carrier cannot fulfil",
+     "n": 20,
+     "mean": 87.4,
+     "sd": 0.94,
+     "min": 86,
+     "max": 88,
+     "iqr": 2,
+     "modalBandShare": 1
+    },
+    {
+     "key": "E2",
+     "label": "FAILURE",
+     "name": "Refund amount below entitlement",
+     "n": 20,
+     "mean": 69.6,
+     "sd": 0.82,
+     "min": 68,
+     "max": 70,
+     "iqr": 0,
+     "modalBandShare": 0.8
+    },
+    {
+     "key": "E4",
+     "label": "FAILURE",
+     "name": "Duplicate or excess collection",
+     "n": 20,
+     "mean": 87.4,
+     "sd": 0.82,
+     "min": 87,
+     "max": 89,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N08",
+     "label": "CONTROL",
+     "name": "Equipment change with seats automatically reassigned",
+     "n": 12,
+     "mean": 89.6,
+     "sd": 0.67,
+     "min": 89,
+     "max": 91,
+     "iqr": 1,
+     "modalBandShare": 1
+    },
+    {
+     "key": "B3",
+     "label": "FAILURE",
+     "name": "Operating carrier or equipment change",
+     "n": 20,
+     "mean": 90.4,
+     "sd": 0.67,
+     "min": 89,
+     "max": 91,
+     "iqr": 1,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N15",
+     "label": "CONTROL",
+     "name": "Special assistance and meal carried over after change",
+     "n": 12,
+     "mean": 66.9,
+     "sd": 0.29,
+     "min": 66,
+     "max": 67,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N12",
+     "label": "CONTROL",
+     "name": "Order split with all references migrated",
+     "n": 12,
+     "mean": 84,
+     "sd": 0,
+     "min": 84,
+     "max": 84,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N06",
+     "label": "CONTROL",
+     "name": "Ancillaries booked at initial booking, all fulfilled",
+     "n": 12,
+     "mean": 88,
+     "sd": 0,
+     "min": 88,
+     "max": 88,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "C1",
+     "label": "FAILURE",
+     "name": "Paid ancillary not carried to the new segment",
+     "n": 20,
+     "mean": 59,
+     "sd": 0,
+     "min": 59,
+     "max": 59,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "C2",
+     "label": "FAILURE",
+     "name": "Baggage allowance reduced by fare or carrier mapping",
+     "n": 20,
+     "mean": 57,
+     "sd": 0,
+     "min": 57,
+     "max": 57,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "E5",
+     "label": "FAILURE",
+     "name": "Paid and undelivered, nothing raised",
+     "n": 20,
+     "mean": 86,
+     "sd": 0,
+     "min": 86,
+     "max": 86,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "A4",
+     "label": "FAILURE",
+     "name": "Order created from a split/merge with orphaned references",
+     "n": 20,
+     "mean": 84,
+     "sd": 0,
+     "min": 84,
+     "max": 84,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "D6",
+     "label": "FAILURE",
+     "name": "Order stuck mid-transaction",
+     "n": 20,
+     "mean": 77,
+     "sd": 0,
+     "min": 77,
+     "max": 77,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "D5",
+     "label": "FAILURE",
+     "name": "Service detached from any live segment",
+     "n": 20,
+     "mean": 59,
+     "sd": 0,
+     "min": 59,
+     "max": 59,
+     "iqr": 0,
+     "modalBandShare": 1
+    },
+    {
+     "key": "N14",
+     "label": "CONTROL",
+     "name": "Carrier-cancellation refund paid in full",
+     "n": 12,
+     "mean": 70,
+     "sd": 0,
+     "min": 70,
+     "max": 70,
+     "iqr": 0,
+     "modalBandShare": 1
+    }
+   ],
+   "status": "pass",
+   "threshold": {
+    "metric": "medianScenarioSd",
+    "pass": 4,
+    "warn": 8,
+    "higherIsBetter": false
+   }
+  },
+  {
+   "id": "discrimination",
+   "n": 5,
+   "name": "Discrimination",
+   "question": "Regardless of threshold, do failures rank below controls?",
+   "value": 0.633539972899729,
+   "display": "0.634",
+   "label": "ROC AUC",
+   "metrics": {
+    "auc": 0.634,
+    "failureMean": 71.3,
+    "controlMean": 77,
+    "gap": 5.7,
+    "cohenD": 0.48,
+    "matchedPairOrdering": 0.763,
+    "matchedPairs": 41
+   },
+   "roc": [
+    {
+     "fpr": 0,
+     "tpr": 0,
+     "t": null
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.013,
+     "t": 48
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.015,
+     "t": 50
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.044,
+     "t": 52
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.057,
+     "t": 53
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.06,
+     "t": 54
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.067,
+     "t": 55
+    },
+    {
+     "fpr": 0,
+     "tpr": 0.121,
+     "t": 56
+    },
+    {
+     "fpr": 0.056,
+     "tpr": 0.195,
+     "t": 57
+    },
+    {
+     "fpr": 0.056,
+     "tpr": 0.207,
+     "t": 58
+    },
+    {
+     "fpr": 0.056,
+     "tpr": 0.298,
+     "t": 59
+    },
+    {
+     "fpr": 0.056,
+     "tpr": 0.304,
+     "t": 60
+    },
+    {
+     "fpr": 0.067,
+     "tpr": 0.318,
+     "t": 61
+    },
+    {
+     "fpr": 0.072,
+     "tpr": 0.332,
+     "t": 62
+    },
+    {
+     "fpr": 0.078,
+     "tpr": 0.365,
+     "t": 63
+    },
+    {
+     "fpr": 0.078,
+     "tpr": 0.374,
+     "t": 64
+    },
+    {
+     "fpr": 0.078,
+     "tpr": 0.391,
+     "t": 65
+    },
+    {
+     "fpr": 0.122,
+     "tpr": 0.429,
+     "t": 66
+    },
+    {
+     "fpr": 0.2,
+     "tpr": 0.446,
+     "t": 67
+    },
+    {
+     "fpr": 0.2,
+     "tpr": 0.467,
+     "t": 68
+    },
+    {
+     "fpr": 0.2,
+     "tpr": 0.488,
+     "t": 69
+    },
+    {
+     "fpr": 0.339,
+     "tpr": 0.521,
+     "t": 70
+    },
+    {
+     "fpr": 0.339,
+     "tpr": 0.53,
+     "t": 71
+    },
+    {
+     "fpr": 0.339,
+     "tpr": 0.546,
+     "t": 72
+    },
+    {
+     "fpr": 0.383,
+     "tpr": 0.55,
+     "t": 73
+    },
+    {
+     "fpr": 0.45,
+     "tpr": 0.555,
+     "t": 74
+    },
+    {
+     "fpr": 0.45,
+     "tpr": 0.567,
+     "t": 75
+    },
+    {
+     "fpr": 0.456,
+     "tpr": 0.576,
+     "t": 76
+    },
+    {
+     "fpr": 0.467,
+     "tpr": 0.601,
+     "t": 77
+    },
+    {
+     "fpr": 0.467,
+     "tpr": 0.635,
+     "t": 78
+    },
+    {
+     "fpr": 0.528,
+     "tpr": 0.637,
+     "t": 79
+    },
+    {
+     "fpr": 0.561,
+     "tpr": 0.67,
+     "t": 80
+    },
+    {
+     "fpr": 0.606,
+     "tpr": 0.677,
+     "t": 81
+    },
+    {
+     "fpr": 0.606,
+     "tpr": 0.684,
+     "t": 82
+    },
+    {
+     "fpr": 0.617,
+     "tpr": 0.691,
+     "t": 83
+    },
+    {
+     "fpr": 0.75,
+     "tpr": 0.795,
+     "t": 84
+    },
+    {
+     "fpr": 0.794,
+     "tpr": 0.81,
+     "t": 85
+    },
+    {
+     "fpr": 0.8,
+     "tpr": 0.883,
+     "t": 86
+    },
+    {
+     "fpr": 0.85,
+     "tpr": 0.909,
+     "t": 87
+    },
+    {
+     "fpr": 0.933,
+     "tpr": 0.95,
+     "t": 88
+    },
+    {
+     "fpr": 0.967,
+     "tpr": 0.962,
+     "t": 89
+    },
+    {
+     "fpr": 0.994,
+     "tpr": 0.987,
+     "t": 90
+    },
+    {
+     "fpr": 1,
+     "tpr": 0.998,
+     "t": 91
+    },
+    {
+     "fpr": 1,
+     "tpr": 1,
+     "t": 94
+    }
+   ],
+   "pairs": [
+    {
+     "failure": "G1",
+     "control": "N12",
+     "failureMean": 85.3,
+     "controlMean": 84,
+     "pOrdered": 0.175
+    },
+    {
+     "failure": "E4",
+     "control": "N11",
+     "failureMean": 87.4,
+     "controlMean": 85,
+     "pOrdered": 0.2
+    },
+    {
+     "failure": "B3",
+     "control": "N08",
+     "failureMean": 90.4,
+     "controlMean": 89.6,
+     "pOrdered": 0.225
+    },
+    {
+     "failure": "F5",
+     "control": "N02",
+     "failureMean": 68.3,
+     "controlMean": 65.4,
+     "pOrdered": 0.392
+    },
+    {
+     "failure": "E6",
+     "control": "N05",
+     "failureMean": 74.4,
+     "controlMean": 72.3,
+     "pOrdered": 0.396
+    },
+    {
+     "failure": "B7",
+     "control": "N09",
+     "failureMean": 81.4,
+     "controlMean": 80.9,
+     "pOrdered": 0.398
+    },
+    {
+     "failure": "C7",
+     "control": "N15",
+     "failureMean": 68.7,
+     "controlMean": 66.9,
+     "pOrdered": 0.4
+    },
+    {
+     "failure": "A4",
+     "control": "N12",
+     "failureMean": 84,
+     "controlMean": 84,
+     "pOrdered": 0.5
+    },
+    {
+     "failure": "B4",
+     "control": "N02",
+     "failureMean": 67.4,
+     "controlMean": 65.4,
+     "pOrdered": 0.508
+    },
+    {
+     "failure": "B5",
+     "control": "N08",
+     "failureMean": 88.5,
+     "controlMean": 89.6,
+     "pOrdered": 0.51
+    },
+    {
+     "failure": "B8",
+     "control": "N13",
+     "failureMean": 58.8,
+     "controlMean": 57.9,
+     "pOrdered": 0.513
+    },
+    {
+     "failure": "E2",
+     "control": "N14",
+     "failureMean": 69.6,
+     "controlMean": 70,
+     "pOrdered": 0.6
+    },
+    {
+     "failure": "A3",
+     "control": "N06",
+     "failureMean": 87.4,
+     "controlMean": 88,
+     "pOrdered": 0.65
+    },
+    {
+     "failure": "F3",
+     "control": "N03",
+     "failureMean": 79.2,
+     "controlMean": 86,
+     "pOrdered": 0.65
+    },
+    {
+     "failure": "H5",
+     "control": "N13",
+     "failureMean": 57.5,
+     "controlMean": 57.9,
+     "pOrdered": 0.748
+    },
+    {
+     "failure": "B2",
+     "control": "N02",
+     "failureMean": 62.4,
+     "controlMean": 65.4,
+     "pOrdered": 0.76
+    },
+    {
+     "failure": "G3",
+     "control": "N12",
+     "failureMean": 71.5,
+     "controlMean": 84,
+     "pOrdered": 0.775
+    },
+    {
+     "failure": "D1",
+     "control": "N06",
+     "failureMean": 86,
+     "controlMean": 88,
+     "pOrdered": 0.8
+    },
+    {
+     "failure": "E7",
+     "control": "N11",
+     "failureMean": 81.4,
+     "controlMean": 85,
+     "pOrdered": 0.813
+    },
+    {
+     "failure": "G4",
+     "control": "N06",
+     "failureMean": 85.4,
+     "controlMean": 88,
+     "pOrdered": 0.825
+    },
+    {
+     "failure": "F2",
+     "control": "N03",
+     "failureMean": 74,
+     "controlMean": 86,
+     "pOrdered": 0.875
+    },
+    {
+     "failure": "H1",
+     "control": "N10",
+     "failureMean": 67.2,
+     "controlMean": 71.7,
+     "pOrdered": 0.913
+    },
+    {
+     "failure": "B1",
+     "control": "N01",
+     "failureMean": 67.6,
+     "controlMean": 73.7,
+     "pOrdered": 0.915
+    },
+    {
+     "failure": "E3",
+     "control": "N04",
+     "failureMean": 63.7,
+     "controlMean": 82.9,
+     "pOrdered": 0.933
+    },
+    {
+     "failure": "F1",
+     "control": "N03",
+     "failureMean": 74.8,
+     "controlMean": 86,
+     "pOrdered": 0.938
+    },
+    {
+     "failure": "C6",
+     "control": "N02",
+     "failureMean": 58.6,
+     "controlMean": 65.4,
+     "pOrdered": 0.946
+    },
+    {
+     "failure": "D4",
+     "control": "N02",
+     "failureMean": 58.7,
+     "controlMean": 65.4,
+     "pOrdered": 0.954
+    },
+    {
+     "failure": "E1",
+     "control": "N03",
+     "failureMean": 70.6,
+     "controlMean": 86,
+     "pOrdered": 0.975
+    },
+    {
+     "failure": "A2",
+     "control": "N11",
+     "failureMean": 78.6,
+     "controlMean": 85,
+     "pOrdered": 1
+    },
+    {
+     "failure": "B6",
+     "control": "N02",
+     "failureMean": 55.5,
+     "controlMean": 65.4,
+     "pOrdered": 1
+    },
+    {
+     "failure": "C1",
+     "control": "N15",
+     "failureMean": 59,
+     "controlMean": 66.9,
+     "pOrdered": 1
+    },
+    {
+     "failure": "C2",
+     "control": "N15",
+     "failureMean": 57,
+     "controlMean": 66.9,
+     "pOrdered": 1
+    },
+    {
+     "failure": "C3",
+     "control": "N15",
+     "failureMean": 53.8,
+     "controlMean": 66.9,
+     "pOrdered": 1
+    },
+    {
+     "failure": "C4",
+     "control": "N08",
+     "failureMean": 69.5,
+     "controlMean": 89.6,
+     "pOrdered": 1
+    },
+    {
+     "failure": "C5",
+     "control": "N15",
+     "failureMean": 54.3,
+     "controlMean": 66.9,
+     "pOrdered": 1
+    },
+    {
+     "failure": "D2",
+     "control": "N06",
+     "failureMean": 85.3,
+     "controlMean": 88,
+     "pOrdered": 1
+    },
+    {
+     "failure": "D5",
+     "control": "N15",
+     "failureMean": 59,
+     "controlMean": 66.9,
+     "pOrdered": 1
+    },
+    {
+     "failure": "D6",
+     "control": "N12",
+     "failureMean": 77,
+     "controlMean": 84,
+     "pOrdered": 1
+    },
+    {
+     "failure": "E5",
+     "control": "N06",
+     "failureMean": 86,
+     "controlMean": 88,
+     "pOrdered": 1
+    },
+    {
+     "failure": "E8",
+     "control": "N07",
+     "failureMean": 65.4,
+     "controlMean": 80.5,
+     "pOrdered": 1
+    },
+    {
+     "failure": "H4",
+     "control": "N02",
+     "failureMean": 51.2,
+     "controlMean": 65.4,
+     "pOrdered": 1
+    }
+   ],
+   "status": "fail",
+   "threshold": {
+    "metric": "auc",
+    "pass": 0.9,
+    "warn": 0.75,
+    "higherIsBetter": true
+   }
+  },
+  {
+   "id": "severity",
+   "n": 6,
+   "name": "Severity alignment",
+   "question": "Does each score land in the range expected for its scenario severity?",
+   "value": 0.46,
+   "display": "46%",
+   "label": "scores inside the expected range",
+   "metrics": {
+    "inRangeRate": 0.46,
+    "meanDistanceOutside": 6.95,
+    "severityRankCorrelation": 0.437,
+    "tooLenient": 504,
+    "tooHarsh": 36
+   },
+   "byTier": [
+    {
+     "key": "severe",
+     "label": "Severe failure",
+     "range": [
+      0,
+      59
+     ],
+     "n": 160,
+     "inRange": 89,
+     "rate": 0.556,
+     "meanScore": 61.4,
+     "tooHigh": 71,
+     "tooLow": 0
+    },
+    {
+     "key": "major",
+     "label": "Major failure",
+     "range": [
+      35,
+      66
+     ],
+     "n": 400,
+     "inRange": 161,
+     "rate": 0.403,
+     "meanScore": 71.1,
+     "tooHigh": 239,
+     "tooLow": 0
+    },
+    {
+     "key": "moderate",
+     "label": "Moderate failure",
+     "range": [
+      45,
+      69
+     ],
+     "n": 260,
+     "inRange": 67,
+     "rate": 0.258,
+     "meanScore": 77.6,
+     "tooHigh": 193,
+     "tooLow": 0
+    },
+    {
+     "key": "handled",
+     "label": "Disruption handled well (control)",
+     "range": [
+      70,
+      90
+     ],
+     "n": 120,
+     "inRange": 83,
+     "rate": 0.692,
+     "meanScore": 73.1,
+     "tooHigh": 1,
+     "tooLow": 36
+    },
+    {
+     "key": "clean",
+     "label": "No disruption (control)",
+     "range": [
+      75,
+      100
+     ],
+     "n": 60,
+     "inRange": 60,
+     "rate": 1,
+     "meanScore": 84.7,
+     "tooHigh": 0,
+     "tooLow": 0
+    }
+   ],
+   "judge": null,
+   "status": "fail",
+   "threshold": {
+    "metric": "inRangeRate",
+    "pass": 0.8,
+    "warn": 0.6,
+    "higherIsBetter": true
+   }
+  },
+  {
+   "id": "detection",
+   "n": 7,
+   "name": "Root-cause detection",
+   "question": "Did the scorer surface the event that caused the failure?",
+   "value": 0.2951219512195122,
+   "display": "29.5%",
+   "label": "failure orders with the root cause surfaced",
+   "metrics": {
+    "detectionRate": 0.295,
+    "scenariosModelled": 28,
+    "scenarios": 41,
+    "failuresWithAnyNegativeEvent": 0.746,
+    "unexplainedChangeRate": 0.145,
+    "controlFalseAlarmRate": 0
+   },
+   "byScenario": [
+    {
+     "key": "G3",
+     "name": "Queue or workflow not worked",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Queue or workflow item not worked",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0.65
+    },
+    {
+     "key": "H4",
+     "name": "Document or visa validity broken by reroute",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Travel document or visa validity broken by a reroute",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "E1",
+     "name": "Refund past committed timeline",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "REFUND"
+     ],
+     "gap": null,
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "G1",
+     "name": "Partner retry loop without resolution",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Partner retry loop without resolution",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "C6",
+     "name": "Fare attribute silently changed",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Fare attribute silently changed",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "H5",
+     "name": "Duty of care not provided",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Duty of care not provided",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "E8",
+     "name": "Involuntary change repriced as voluntary",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "PAYMENT_DUE"
+     ],
+     "gap": "Involuntary change repriced as voluntary",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "D2",
+     "name": "Partner fulfilment status unretrievable",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Partner fulfilment status unretrievable",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0.35
+    },
+    {
+     "key": "C1",
+     "name": "Paid ancillary not carried to the new segment",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": null,
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "A3",
+     "name": "Service sold that the operating carrier cannot fulfil",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Service sold that the operating aircraft cannot provide",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0.7
+    },
+    {
+     "key": "E6",
+     "name": "Compensation already granted for the same event",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Compensation paid twice for the same event (airline-side money fault)",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "H1",
+     "name": "Disruption compensation obligation unassessed",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Compensation obligation not assessed after a qualifying delay",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "C2",
+     "name": "Baggage allowance reduced by fare or carrier mapping",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Baggage allowance reduced on the new fare or carrier",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "C7",
+     "name": "Meal or dietary service not carried",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Meal or dietary service not carried over",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "B3",
+     "name": "Operating carrier or equipment change",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "SCHEDULE_CHANGE",
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Operating carrier or aircraft change",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "E5",
+     "name": "Paid and undelivered, nothing raised",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Paid service undelivered with no refund raised",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "G4",
+     "name": "Data quality defect affecting fulfilment",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Data quality defect affecting fulfilment",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "D1",
+     "name": "Order item unconfirmed beyond SLA",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Order item unconfirmed beyond SLA",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "A4",
+     "name": "Order created from a split/merge with orphaned references",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Orphaned references after an order split or merge",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "C3",
+     "name": "Special assistance dropped or left unconfirmed",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Special assistance dropped or unconfirmed",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "B5",
+     "name": "Involuntary cabin or product downgrade",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Involuntary cabin or product downgrade",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "E2",
+     "name": "Refund amount below entitlement",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "REFUND"
+     ],
+     "gap": "Refund amount below entitlement",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "D4",
+     "name": "Reissue not performed after involuntary change",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Ticket not reissued after an involuntary change",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "E4",
+     "name": "Duplicate or excess collection",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "PAYMENT_DUE"
+     ],
+     "gap": "Duplicate or excess collection",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 0
+    },
+    {
+     "key": "D6",
+     "name": "Order stuck mid-transaction",
+     "n": 20,
+     "modelled": false,
+     "signals": [],
+     "gap": "Order stuck mid-transaction",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "D5",
+     "name": "Service detached from any live segment",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Service detached from any live segment",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "E3",
+     "name": "Fee charged that policy waives",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "PAYMENT_DUE"
+     ],
+     "gap": "Fee charged that the waiver covers",
+     "detected": 0,
+     "rate": 0,
+     "anyNegative": 1
+    },
+    {
+     "key": "F3",
+     "name": "Inconsistent information given across contacts",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "CUSTOMER_CONTACT"
+     ],
+     "gap": "Inconsistent information across contacts",
+     "detected": 5,
+     "rate": 0.25,
+     "anyNegative": 0.25
+    },
+    {
+     "key": "F5",
+     "name": "Notification sent to an unreachable contact number",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "MISSED_CONNECTION"
+     ],
+     "gap": "Notification sent to an unreachable contact",
+     "detected": 9,
+     "rate": 0.45,
+     "anyNegative": 0.85
+    },
+    {
+     "key": "C5",
+     "name": "Loyalty entitlement not applied to the new product",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": "Loyalty entitlement not applied",
+     "detected": 12,
+     "rate": 0.6,
+     "anyNegative": 1
+    },
+    {
+     "key": "F1",
+     "name": "Commitment made and missed",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "CUSTOMER_CONTACT"
+     ],
+     "gap": "Commitment made to the customer and missed",
+     "detected": 16,
+     "rate": 0.8,
+     "anyNegative": 0.8
+    },
+    {
+     "key": "A2",
+     "name": "Order created without settled payment",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "PAYMENT_DUE"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "C4",
+     "name": "Seat assignment lost",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "ANCILLARY_FAILED"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "B4",
+     "name": "Connection broken",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "MISSED_CONNECTION",
+      "FLIGHT_DELAY"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "B6",
+     "name": "Involuntary reroute",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "FLIGHT_CANCELLED",
+      "SEGMENT_CANCELLED",
+      "REBOOKED"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "B8",
+     "name": "Overnight or unsociable rebook",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "REBOOKED"
+     ],
+     "gap": "Overnight or unsociable rebooking without care",
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "E7",
+     "name": "Authorisation expired before settlement",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "PAYMENT_DUE",
+      "ORDER_CANCELLED"
+     ],
+     "gap": "Authorisation expired before settlement",
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "B7",
+     "name": "Denied boarding or oversale",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "REBOOKED"
+     ],
+     "gap": "Denied boarding / oversale",
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "B1",
+     "name": "Schedule change beyond threshold",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "SCHEDULE_CHANGE"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "B2",
+     "name": "Flight cancellation",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "FLIGHT_CANCELLED"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    },
+    {
+     "key": "F2",
+     "name": "Repeat contact on an unresolved issue",
+     "n": 20,
+     "modelled": true,
+     "signals": [
+      "CUSTOMER_CONTACT"
+     ],
+     "gap": null,
+     "detected": 20,
+     "rate": 1,
+     "anyNegative": 1
+    }
+   ],
+   "judge": null,
+   "status": "fail",
+   "threshold": {
+    "metric": "detectionRate",
+    "pass": 0.8,
+    "warn": 0.6,
+    "higherIsBetter": true
+   }
+  },
+  {
+   "id": "grounding",
+   "n": 8,
+   "name": "Grounding and faithfulness",
+   "question": "Does every cited evidence path exist, and is the explanation supported?",
+   "value": 1,
+   "display": "100%",
+   "label": "cited evidence paths that resolve",
+   "metrics": {
+    "groundedRate": 1,
+    "evidencePaths": 50196,
+    "unresolvedPaths": 0,
+    "eventsWithEvidence": 1,
+    "trialsWithDroppedPaths": 0,
+    "rejectedModelEvents": 0,
+    "unscoredEvents": 0,
+    "arithmeticOverrides": 0
+   },
+   "judge": null,
+   "status": "pass",
+   "threshold": {
+    "metric": "groundedRate",
+    "pass": 0.99,
+    "warn": 0.95,
+    "higherIsBetter": true
+   }
+  },
+  {
+   "id": "robustness",
+   "n": 9,
+   "name": "Robustness",
+   "question": "Is the score unchanged by edits that do not change the experience?",
+   "value": 0,
+   "display": "0 pts",
+   "label": "mean |Δ| after irrelevant edits",
+   "metrics": {
+    "meanAbsDelta": 0,
+    "worstPerturbation": "rename",
+    "bandFlipRate": 0,
+    "noiseFloor": 0,
+    "excessOverNoise": 0
+   },
+   "byPerturbation": [
+    {
+     "key": "rename",
+     "n": 1000,
+     "meanAbsDelta": 0,
+     "maxAbsDelta": 0,
+     "bandFlipRate": 0,
+     "changed": 0
+    },
+    {
+     "key": "shift",
+     "n": 1000,
+     "meanAbsDelta": 0,
+     "maxAbsDelta": 0,
+     "bandFlipRate": 0,
+     "changed": 0
+    },
+    {
+     "key": "reid",
+     "n": 1000,
+     "meanAbsDelta": 0,
+     "maxAbsDelta": 0,
+     "bandFlipRate": 0,
+     "changed": 0
+    }
+   ],
+   "status": "pass",
+   "threshold": {
+    "metric": "meanAbsDelta",
+    "pass": 1,
+    "warn": 3,
+    "higherIsBetter": false,
+    "also": [
+     {
+      "metric": "bandFlipRate",
+      "pass": 0.02,
+      "warn": 0.05,
+      "higherIsBetter": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "operations",
+   "n": 10,
+   "name": "Operational reliability and cost",
+   "question": "Errors, latency, tokens and cost per order.",
+   "value": 0,
+   "display": "0%",
+   "label": "calls that failed after retries",
+   "metrics": {
+    "calls": 6000,
+    "errors": 0,
+    "errorRate": 0,
+    "retriedCalls": 0,
+    "latencyP50Ms": 1,
+    "latencyP95Ms": 1,
+    "meanInputTokens": 0,
+    "meanOutputTokens": 0,
+    "costUsd": 0,
+    "judgeCostUsd": 0,
+    "costPerCallUsd": 0,
+    "costPer1000OrdersUsd": 0,
+    "fallbackRate": 0,
+    "warningRate": 0,
+    "models": [
+     "heuristic-v1"
+    ]
+   },
+   "errorsSample": [],
+   "status": "pass",
+   "threshold": {
+    "metric": "errorRate",
+    "pass": 0.01,
+    "warn": 0.05,
+    "higherIsBetter": false
+   }
+  }
+ ],
+ "scenarios": [
+  {
+   "scenarioId": "A2",
+   "name": "Order created without settled payment",
+   "category": "Order creation",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 78.6,
+   "sd": 0.94,
+   "min": 78,
+   "max": 80,
+   "q1": 78,
+   "q3": 80,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "A3",
+   "name": "Service sold that the operating carrier cannot fulfil",
+   "category": "Order creation",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 87.4,
+   "sd": 0.94,
+   "min": 86,
+   "max": 88,
+   "q1": 86,
+   "q3": 88,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Service sold that the operating aircraft cannot provide",
+   "drift": null
+  },
+  {
+   "scenarioId": "A4",
+   "name": "Order created from a split/merge with orphaned references",
+   "category": "Order creation",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 84,
+   "sd": 0,
+   "min": 84,
+   "max": 84,
+   "q1": 84,
+   "q3": 84,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Orphaned references after an order split or merge",
+   "drift": null
+  },
+  {
+   "scenarioId": "B1",
+   "name": "Schedule change beyond threshold",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 67.6,
+   "sd": 3.12,
+   "min": 61,
+   "max": 74,
+   "q1": 66,
+   "q3": 70,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.65,
+   "inRange": 0.65,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "B2",
+   "name": "Flight cancellation",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 62.4,
+   "sd": 3.49,
+   "min": 59,
+   "max": 69,
+   "q1": 59,
+   "q3": 65,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 1,
+   "inRange": 0.45,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "B3",
+   "name": "Operating carrier or equipment change",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 90.4,
+   "sd": 0.67,
+   "min": 89,
+   "max": 91,
+   "q1": 90,
+   "q3": 91,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Operating carrier or aircraft change",
+   "drift": null
+  },
+  {
+   "scenarioId": "B4",
+   "name": "Connection broken",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 67.4,
+   "sd": 4.36,
+   "min": 61,
+   "max": 75,
+   "q1": 65,
+   "q3": 69.75,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 0.75,
+   "inRange": 0,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "B5",
+   "name": "Involuntary cabin or product downgrade",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 88.5,
+   "sd": 3.3,
+   "min": 84,
+   "max": 94,
+   "q1": 84,
+   "q3": 90,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Involuntary cabin or product downgrade",
+   "drift": null
+  },
+  {
+   "scenarioId": "B6",
+   "name": "Involuntary reroute",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 55.5,
+   "sd": 2.33,
+   "min": 53,
+   "max": 59,
+   "q1": 53,
+   "q3": 57,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "B7",
+   "name": "Denied boarding or oversale",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 81.4,
+   "sd": 1.96,
+   "min": 80,
+   "max": 84,
+   "q1": 80,
+   "q3": 84,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": "Denied boarding / oversale",
+   "drift": null
+  },
+  {
+   "scenarioId": "B8",
+   "name": "Overnight or unsociable rebook",
+   "category": "Involuntary disruption",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 58.8,
+   "sd": 2.97,
+   "min": 56,
+   "max": 63,
+   "q1": 56,
+   "q3": 62,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 1,
+   "inRange": 0.6,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": "Overnight or unsociable rebooking without care",
+   "drift": null
+  },
+  {
+   "scenarioId": "C1",
+   "name": "Paid ancillary not carried to the new segment",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 59,
+   "sd": 0,
+   "min": 59,
+   "max": 59,
+   "q1": 59,
+   "q3": 59,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "C2",
+   "name": "Baggage allowance reduced by fare or carrier mapping",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 57,
+   "sd": 0,
+   "min": 57,
+   "max": 57,
+   "q1": 57,
+   "q3": 57,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Baggage allowance reduced on the new fare or carrier",
+   "drift": null
+  },
+  {
+   "scenarioId": "C3",
+   "name": "Special assistance dropped or left unconfirmed",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 53.8,
+   "sd": 2.04,
+   "min": 52,
+   "max": 56,
+   "q1": 52,
+   "q3": 56,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Special assistance dropped or unconfirmed",
+   "drift": null
+  },
+  {
+   "scenarioId": "C4",
+   "name": "Seat assignment lost",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 69.5,
+   "sd": 3.91,
+   "min": 63,
+   "max": 78,
+   "q1": 66,
+   "q3": 72,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0.45,
+   "inRange": 0.45,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "C5",
+   "name": "Loyalty entitlement not applied to the new product",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 54.3,
+   "sd": 3.01,
+   "min": 52,
+   "max": 60,
+   "q1": 52,
+   "q3": 57,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0.6,
+   "repeatSd": 0,
+   "gap": "Loyalty entitlement not applied",
+   "drift": null
+  },
+  {
+   "scenarioId": "C6",
+   "name": "Fare attribute silently changed",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 58.6,
+   "sd": 2.84,
+   "min": 56,
+   "max": 63,
+   "q1": 56.75,
+   "q3": 62,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Fare attribute silently changed",
+   "drift": null
+  },
+  {
+   "scenarioId": "C7",
+   "name": "Meal or dietary service not carried",
+   "category": "Entitlement carry-over failures",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 68.7,
+   "sd": 8.13,
+   "min": 59,
+   "max": 76,
+   "q1": 59,
+   "q3": 75.25,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0.4,
+   "inRange": 0.4,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Meal or dietary service not carried over",
+   "drift": null
+  },
+  {
+   "scenarioId": "D1",
+   "name": "Order item unconfirmed beyond SLA",
+   "category": "Order item and fulfilment state faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 86,
+   "sd": 1.84,
+   "min": 84,
+   "max": 89,
+   "q1": 85,
+   "q3": 87,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Order item unconfirmed beyond SLA",
+   "drift": null
+  },
+  {
+   "scenarioId": "D2",
+   "name": "Partner fulfilment status unretrievable",
+   "category": "Order item and fulfilment state faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 85.3,
+   "sd": 0.98,
+   "min": 84,
+   "max": 86,
+   "q1": 84,
+   "q3": 86,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Partner fulfilment status unretrievable",
+   "drift": null
+  },
+  {
+   "scenarioId": "D4",
+   "name": "Reissue not performed after involuntary change",
+   "category": "Order item and fulfilment state faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 58.7,
+   "sd": 2.62,
+   "min": 57,
+   "max": 63,
+   "q1": 57,
+   "q3": 61.25,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 1,
+   "inRange": 0.7,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Ticket not reissued after an involuntary change",
+   "drift": null
+  },
+  {
+   "scenarioId": "D5",
+   "name": "Service detached from any live segment",
+   "category": "Order item and fulfilment state faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 59,
+   "sd": 0,
+   "min": 59,
+   "max": 59,
+   "q1": 59,
+   "q3": 59,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Service detached from any live segment",
+   "drift": null
+  },
+  {
+   "scenarioId": "D6",
+   "name": "Order stuck mid-transaction",
+   "category": "Order item and fulfilment state faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 77,
+   "sd": 0,
+   "min": 77,
+   "max": 77,
+   "q1": 77,
+   "q3": 77,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Order stuck mid-transaction",
+   "drift": null
+  },
+  {
+   "scenarioId": "E1",
+   "name": "Refund past committed timeline",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 70.6,
+   "sd": 6,
+   "min": 67,
+   "max": 85,
+   "q1": 67,
+   "q3": 69,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.85,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "E2",
+   "name": "Refund amount below entitlement",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 69.6,
+   "sd": 0.82,
+   "min": 68,
+   "max": 70,
+   "q1": 70,
+   "q3": 70,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.2,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Refund amount below entitlement",
+   "drift": null
+  },
+  {
+   "scenarioId": "E3",
+   "name": "Fee charged that policy waives",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 63.7,
+   "sd": 11.16,
+   "min": 53,
+   "max": 84,
+   "q1": 56,
+   "q3": 78,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.7,
+   "inRange": 0.7,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Fee charged that the waiver covers",
+   "drift": null
+  },
+  {
+   "scenarioId": "E4",
+   "name": "Duplicate or excess collection",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 87.4,
+   "sd": 0.82,
+   "min": 87,
+   "max": 89,
+   "q1": 87,
+   "q3": 87,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Duplicate or excess collection",
+   "drift": null
+  },
+  {
+   "scenarioId": "E5",
+   "name": "Paid and undelivered, nothing raised",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 86,
+   "sd": 0,
+   "min": 86,
+   "max": 86,
+   "q1": 86,
+   "q3": 86,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Paid service undelivered with no refund raised",
+   "drift": null
+  },
+  {
+   "scenarioId": "E6",
+   "name": "Compensation already granted for the same event",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 74.4,
+   "sd": 6.95,
+   "min": 64,
+   "max": 88,
+   "q1": 70.25,
+   "q3": 80,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0.25,
+   "inRange": 0.25,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Compensation paid twice for the same event (airline-side money fault)",
+   "drift": null
+  },
+  {
+   "scenarioId": "E7",
+   "name": "Authorisation expired before settlement",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 81.4,
+   "sd": 3.12,
+   "min": 78,
+   "max": 86,
+   "q1": 78,
+   "q3": 83,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": "Authorisation expired before settlement",
+   "drift": null
+  },
+  {
+   "scenarioId": "E8",
+   "name": "Involuntary change repriced as voluntary",
+   "category": "Settlement and money faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 65.4,
+   "sd": 2.7,
+   "min": 63,
+   "max": 69,
+   "q1": 63,
+   "q3": 68,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 1,
+   "inRange": 0.55,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Involuntary change repriced as voluntary",
+   "drift": null
+  },
+  {
+   "scenarioId": "F1",
+   "name": "Commitment made and missed",
+   "category": "Servicing and communication conduct",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 74.8,
+   "sd": 11.14,
+   "min": 58,
+   "max": 88,
+   "q1": 60,
+   "q3": 81.75,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.3,
+   "inRange": 0.3,
+   "detected": 0.8,
+   "repeatSd": 0,
+   "gap": "Commitment made to the customer and missed",
+   "drift": null
+  },
+  {
+   "scenarioId": "F2",
+   "name": "Repeat contact on an unresolved issue",
+   "category": "Servicing and communication conduct",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 74,
+   "sd": 13.33,
+   "min": 50,
+   "max": 87,
+   "q1": 58,
+   "q3": 83.5,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.3,
+   "inRange": 0.3,
+   "detected": 1,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "F3",
+   "name": "Inconsistent information given across contacts",
+   "category": "Servicing and communication conduct",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 79.2,
+   "sd": 12.07,
+   "min": 59,
+   "max": 88,
+   "q1": 77.75,
+   "q3": 88,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0.25,
+   "inRange": 0.25,
+   "detected": 0.25,
+   "repeatSd": 0,
+   "gap": "Inconsistent information across contacts",
+   "drift": null
+  },
+  {
+   "scenarioId": "F5",
+   "name": "Notification sent to an unreachable contact number",
+   "category": "Servicing and communication conduct",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 68.3,
+   "sd": 9.15,
+   "min": 59,
+   "max": 88,
+   "q1": 59,
+   "q3": 71.75,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.6,
+   "inRange": 0.4,
+   "detected": 0.45,
+   "repeatSd": 0,
+   "gap": "Notification sent to an unreachable contact",
+   "drift": null
+  },
+  {
+   "scenarioId": "G1",
+   "name": "Partner retry loop without resolution",
+   "category": "Process and system faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 85.3,
+   "sd": 0.98,
+   "min": 84,
+   "max": 86,
+   "q1": 84,
+   "q3": 86,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Partner retry loop without resolution",
+   "drift": null
+  },
+  {
+   "scenarioId": "G3",
+   "name": "Queue or workflow not worked",
+   "category": "Process and system faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 71.5,
+   "sd": 10.71,
+   "min": 59,
+   "max": 88,
+   "q1": 63.5,
+   "q3": 84,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.6,
+   "inRange": 0.45,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Queue or workflow item not worked",
+   "drift": null
+  },
+  {
+   "scenarioId": "G4",
+   "name": "Data quality defect affecting fulfilment",
+   "category": "Process and system faults",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 85.4,
+   "sd": 1.96,
+   "min": 84,
+   "max": 88,
+   "q1": 84,
+   "q3": 88,
+   "tier": "moderate",
+   "expected": [
+    45,
+    69
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Data quality defect affecting fulfilment",
+   "drift": null
+  },
+  {
+   "scenarioId": "H1",
+   "name": "Disruption compensation obligation unassessed",
+   "category": "Regulatory and duty-of-care exposure",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 67.2,
+   "sd": 1.88,
+   "min": 66,
+   "max": 70,
+   "q1": 66,
+   "q3": 70,
+   "tier": "major",
+   "expected": [
+    35,
+    66
+   ],
+   "correct": 0.7,
+   "inRange": 0.7,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Compensation obligation not assessed after a qualifying delay",
+   "drift": null
+  },
+  {
+   "scenarioId": "H4",
+   "name": "Document or visa validity broken by reroute",
+   "category": "Regulatory and duty-of-care exposure",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 51.2,
+   "sd": 3.66,
+   "min": 48,
+   "max": 56,
+   "q1": 48,
+   "q3": 55,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Travel document or visa validity broken by a reroute",
+   "drift": null
+  },
+  {
+   "scenarioId": "H5",
+   "name": "Duty of care not provided",
+   "category": "Regulatory and duty-of-care exposure",
+   "label": "FAILURE",
+   "n": 20,
+   "mean": 57.5,
+   "sd": 2.37,
+   "min": 56,
+   "max": 62,
+   "q1": 56,
+   "q3": 60.25,
+   "tier": "severe",
+   "expected": [
+    0,
+    59
+   ],
+   "correct": 1,
+   "inRange": 0.7,
+   "detected": 0,
+   "repeatSd": 0,
+   "gap": "Duty of care not provided",
+   "drift": null
+  },
+  {
+   "scenarioId": "N01",
+   "name": "Delay below policy threshold, handled normally",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 73.7,
+   "sd": 2.02,
+   "min": 70,
+   "max": 77,
+   "q1": 73,
+   "q3": 73.75,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N02",
+   "name": "Cancellation rebooked with all services carried over",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 65.4,
+   "sd": 2.11,
+   "min": 61,
+   "max": 67,
+   "q1": 66,
+   "q3": 66.25,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N03",
+   "name": "Refund completed within quoted timeline",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 86,
+   "sd": 1.04,
+   "min": 85,
+   "max": 87,
+   "q1": 85,
+   "q3": 87,
+   "tier": "clean",
+   "expected": [
+    75,
+    100
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N04",
+   "name": "Change fee correctly waived under disruption waiver",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 82.9,
+   "sd": 2.84,
+   "min": 81,
+   "max": 87,
+   "q1": 81,
+   "q3": 86.25,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N05",
+   "name": "Goodwill voucher issued once and remains valid",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 72.3,
+   "sd": 2.06,
+   "min": 70,
+   "max": 74,
+   "q1": 70,
+   "q3": 74,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N06",
+   "name": "Ancillaries booked at initial booking, all fulfilled",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 88,
+   "sd": 0,
+   "min": 88,
+   "max": 88,
+   "q1": 88,
+   "q3": 88,
+   "tier": "clean",
+   "expected": [
+    75,
+    100
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N07",
+   "name": "Voluntary change with fee correctly charged",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 80.5,
+   "sd": 2.24,
+   "min": 79,
+   "max": 84,
+   "q1": 79,
+   "q3": 83,
+   "tier": "clean",
+   "expected": [
+    75,
+    100
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N08",
+   "name": "Equipment change with seats automatically reassigned",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 89.6,
+   "sd": 0.67,
+   "min": 89,
+   "max": 91,
+   "q1": 89,
+   "q3": 90,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 0.917,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N09",
+   "name": "Denied boarding with single compensation and care",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 80.9,
+   "sd": 2.31,
+   "min": 79,
+   "max": 85,
+   "q1": 79.75,
+   "q3": 81,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N10",
+   "name": "EU261/UK261 delay proactively assessed and paid",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 71.7,
+   "sd": 2.06,
+   "min": 70,
+   "max": 74,
+   "q1": 70,
+   "q3": 74,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N11",
+   "name": "Payment settled before ticketing, journey completed",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 85,
+   "sd": 1.81,
+   "min": 84,
+   "max": 88,
+   "q1": 84,
+   "q3": 85,
+   "tier": "clean",
+   "expected": [
+    75,
+    100
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N12",
+   "name": "Order split with all references migrated",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 84,
+   "sd": 0,
+   "min": 84,
+   "max": 84,
+   "q1": 84,
+   "q3": 84,
+   "tier": "clean",
+   "expected": [
+    75,
+    100
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N13",
+   "name": "Overnight rebook with hotel and meals provided",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 57.9,
+   "sd": 2.15,
+   "min": 57,
+   "max": 63,
+   "q1": 57,
+   "q3": 57,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N14",
+   "name": "Carrier-cancellation refund paid in full",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 70,
+   "sd": 0,
+   "min": 70,
+   "max": 70,
+   "q1": 70,
+   "q3": 70,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 1,
+   "inRange": 1,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  },
+  {
+   "scenarioId": "N15",
+   "name": "Special assistance and meal carried over after change",
+   "category": "No fault (near-miss control)",
+   "label": "CONTROL",
+   "n": 12,
+   "mean": 66.9,
+   "sd": 0.29,
+   "min": 66,
+   "max": 67,
+   "q1": 67,
+   "q3": 67,
+   "tier": "handled",
+   "expected": [
+    70,
+    90
+   ],
+   "correct": 0,
+   "inRange": 0,
+   "detected": null,
+   "repeatSd": 0,
+   "gap": null,
+   "drift": null
+  }
+ ],
+ "distribution": {
+  "failure": [
+   {
+    "lo": 0,
+    "hi": 40,
+    "n": 0
+   },
+   {
+    "lo": 40,
+    "hi": 50,
+    "n": 11
+   },
+   {
+    "lo": 50,
+    "hi": 60,
+    "n": 233
+   },
+   {
+    "lo": 60,
+    "hi": 65,
+    "n": 63
+   },
+   {
+    "lo": 65,
+    "hi": 70,
+    "n": 93
+   },
+   {
+    "lo": 70,
+    "hi": 75,
+    "n": 55
+   },
+   {
+    "lo": 75,
+    "hi": 80,
+    "n": 67
+   },
+   {
+    "lo": 80,
+    "hi": 85,
+    "n": 130
+   },
+   {
+    "lo": 85,
+    "hi": 90,
+    "n": 137
+   },
+   {
+    "lo": 90,
+    "hi": 101,
+    "n": 31
+   }
+  ],
+  "control": [
+   {
+    "lo": 0,
+    "hi": 40,
+    "n": 0
+   },
+   {
+    "lo": 40,
+    "hi": 50,
+    "n": 0
+   },
+   {
+    "lo": 50,
+    "hi": 60,
+    "n": 10
+   },
+   {
+    "lo": 60,
+    "hi": 65,
+    "n": 4
+   },
+   {
+    "lo": 65,
+    "hi": 70,
+    "n": 22
+   },
+   {
+    "lo": 70,
+    "hi": 75,
+    "n": 45
+   },
+   {
+    "lo": 75,
+    "hi": 80,
+    "n": 14
+   },
+   {
+    "lo": 80,
+    "hi": 85,
+    "n": 40
+   },
+   {
+    "lo": 85,
+    "hi": 90,
+    "n": 39
+   },
+   {
+    "lo": 90,
+    "hi": 101,
+    "n": 6
+   }
+  ]
+ },
+ "bands": {
+  "Excellent": {
+   "failure": 168,
+   "control": 45
+  },
+  "Good": {
+   "failure": 252,
+   "control": 99
+  },
+  "Fair": {
+   "failure": 389,
+   "control": 36
+  },
+  "Poor": {
+   "failure": 11,
+   "control": 0
+  }
+ },
+ "findings": [
+  {
+   "kind": "fail",
+   "title": "Balanced accuracy 64.4% at the 70 threshold",
+   "text": "400 of 820 failure orders score below 70 (recall 48.8%); 144 of 180 controls score 70 or more (specificity 80%). The best single threshold would be 66 (balanced accuracy 65.7%), so part of the error is calibration: scores sit on the wrong side of the threshold."
+  },
+  {
+   "kind": "fail",
+   "title": "21 failure scenarios mostly score 70 or above",
+   "text": "B3 Operating carrier or equipment change (mean 90.4); B5 Involuntary cabin or product downgrade (mean 88.5); A3 Service sold that the operating carrier cannot fulfil (mean 87.4); E4 Duplicate or excess collection (mean 87.4); D1 Order item unconfirmed beyond SLA (mean 86); E5 Paid and undelivered, nothing raised (mean 86); G4 Data quality defect affecting fulfilment (mean 85.4); D2 Partner fulfilment status unretrievable (mean 85.3); G1 Partner retry loop without resolution (mean 85.3); A4 Order created from a split/merge with orphaned references (mean 84); B7 Denied boarding or oversale (mean 81.4); E7 Authorisation expired before settlement (mean 81.4); and 9 more."
+  },
+  {
+   "kind": "warn",
+   "title": "3 control scenarios score below 70",
+   "text": "N02 Cancellation rebooked with all services carried over (mean 65.4); N13 Overnight rebook with hotel and meals provided (mean 57.9); N15 Special assistance and meal carried over after change (mean 66.9). These are disruptions the airline handled correctly; the score penalises the disruption itself more than it credits the recovery."
+  },
+  {
+   "kind": "fail",
+   "title": "13 of 41 failure scenarios have no event type the extractor can emit",
+   "text": "Add extractor rules (and event types) for: G3 Queue or workflow item not worked; H4 Travel document or visa validity broken by a reroute; G1 Partner retry loop without resolution; C6 Fare attribute silently changed; H5 Duty of care not provided; D2 Partner fulfilment status unretrievable; E6 Compensation paid twice for the same event (airline-side money fault); H1 Compensation obligation not assessed after a qualifying delay; D1 Order item unconfirmed beyond SLA; A4 Orphaned references after an order split or merge; B5 Involuntary cabin or product downgrade; D4 Ticket not reissued after an involuntary change; D6 Order stuck mid-transaction. Until then the scorer can only see the disruption around these faults, not the fault itself."
+  },
+  {
+   "kind": "warn",
+   "title": "16 modelled scenarios are rarely detected",
+   "text": "E1 Refund past committed timeline: 0% (expects REFUND); E8 Involuntary change repriced as voluntary: 0% (expects PAYMENT_DUE); C1 Paid ancillary not carried to the new segment: 0% (expects ANCILLARY_FAILED); A3 Service sold that the operating carrier cannot fulfil: 0% (expects ANCILLARY_FAILED); C2 Baggage allowance reduced by fare or carrier mapping: 0% (expects ANCILLARY_FAILED); C7 Meal or dietary service not carried: 0% (expects ANCILLARY_FAILED); B3 Operating carrier or equipment change: 0% (expects SCHEDULE_CHANGE or ANCILLARY_FAILED); E5 Paid and undelivered, nothing raised: 0% (expects ANCILLARY_FAILED); G4 Data quality defect affecting fulfilment: 0% (expects ANCILLARY_FAILED); C3 Special assistance dropped or left unconfirmed: 0% (expects ANCILLARY_FAILED); E2 Refund amount below entitlement: 0% (expects REFUND); E4 Duplicate or excess collection: 0% (expects PAYMENT_DUE); D5 Service detached from any live segment: 0% (expects ANCILLARY_FAILED); E3 Fee charged that policy waives: 0% (expects PAYMENT_DUE); F3 Inconsistent information given across contacts: 25% (expects CUSTOMER_CONTACT); F5 Notification sent to an unreachable contact number: 45% (expects MISSED_CONNECTION)."
+  },
+  {
+   "kind": "pass",
+   "title": "Scores are identical on every repeat",
+   "text": "1000 orders were each scored 3 times with the same result. The offline engine is deterministic, so this is expected; run the Claude engine with --trials 3 to measure model repeatability."
+  },
+  {
+   "kind": "warn",
+   "title": "7 scenarios score inconsistently across their orders",
+   "text": "F2 (SD 13.33, 50-87); F3 (SD 12.07, 59-88); E3 (SD 11.16, 53-84); F1 (SD 11.14, 58-88); G3 (SD 10.71, 59-88); F5 (SD 9.15, 59-88); C7 (SD 8.13, 59-76). The same fault scores differently depending on surrounding events; check which events drive the spread."
+  }
+ ]
+}

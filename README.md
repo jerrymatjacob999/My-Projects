@@ -3,4 +3,4 @@ The data for the 100 top-rated movies from the past decade along with various pi
  
 
 ## Order Experience Scoring
-[`order-experience-scoring/`](order-experience-scoring/) scores the customer experience of an airline order from its version history. It explains every point, answers traceability questions, and learns from human feedback through an evaluation gate and memory. See its [README](order-experience-scoring/README.md).
+[`order-experience-scoring/`](order-experience-scoring/) scores the customer experience of an airline order from its version history. It explains every point, answers traceability questions, and learns from human feedback through an evaluation gate and memory. An evaluation harness ([`eval/`](order-experience-scoring/eval/README.md)) measures it on labelled datasets across 10 KPIs. See its [README](order-experience-scoring/README.md).

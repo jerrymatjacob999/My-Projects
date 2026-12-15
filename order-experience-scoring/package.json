@@ -5,10 +5,14 @@
   "type": "module",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "start": "node cli/serve.mjs",
     "test": "node --test tests/*.test.mjs",
-    "score": "node cli/score.mjs"
+    "score": "node cli/score.mjs",
+    "eval": "node eval/run.mjs",
+    "eval:report": "node eval/report.mjs"
   }
 }
