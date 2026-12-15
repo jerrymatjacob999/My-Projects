@@ -35,6 +35,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     permissions:
+      contents: read   # needed to check out a private repository
       pages: write
       id-token: write
     environment:
