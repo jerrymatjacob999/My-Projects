@@ -195,6 +195,10 @@ node eval/run.mjs --data synthetic_order_histories_1000.zip --memory memory/mock
 node eval/report.mjs --run eval/runs/offline-mock-memory.json --baseline eval/runs/offline-no-memory.json
 ```
 
+* **Evaluation page:** `eval.html` (the **Evaluation** link in the top bar) does all of this in the
+  browser. Upload the order histories, enter your Claude key, set the test strategy (runs per order,
+  sample, robustness edits, judge, budget, baseline) and the KPI definitions, including custom KPIs
+  written as prompts. Then run it and read or download the report.
 * The `--engine anthropic` option scores with Claude. It has a cost estimate (`--estimate`), a budget cap, checkpoint/resume and an optional LLM judge.
 * The reference report is in [`eval/reports/offline-mock-memory/`](eval/reports/offline-mock-memory/report.html). On GitHub Pages it is at `…/eval/reports/offline-mock-memory/report.html`.
 * See [`eval/README.md`](eval/README.md) for the KPIs, configuration and guarantees.
@@ -219,6 +223,7 @@ memory/seed-memory.json      versioned memory shipped with the app
 memory/mock-memory.json      demo memory + feedback log to import from the Memory tab
 cli/score.mjs, cli/serve.mjs command-line scoring, local server
 tests/                       node:test suite (model APIs mocked)
+eval.html, js/eval-app.js     Evaluation page: upload, strategy, KPI definitions, run, report
 eval/                        evaluation harness: runner, 10 KPIs, HTML report
 ```
 

@@ -13,7 +13,51 @@ dataset (zip | folder)  ──►  run.mjs  ──►  runs/<name>.json  ──�
                                + optional LLM judge
 ```
 
-## Quick start
+## Evaluation page (UI)
+
+`eval.html` is the same harness in the browser, with no install. Open it from the **Evaluation**
+link in the app's top bar (`npm start`, then http://localhost:8080/eval.html, or the GitHub Pages
+site). It works in five steps:
+
+1. **Order histories.** Upload the dataset zip as delivered, JSON files plus an index CSV, or a
+   folder, or use the 5 bundled samples. Files are read in the browser and never uploaded. Labels
+   come from the index CSV (`file`, `label`, `scenarioId`, and optionally `scenarioName`,
+   `category`, `createdUtc`). Without an index you can label up to 100 orders in a table.
+   Unlabelled orders still get repeatability, robustness, grounding, operations and custom KPIs.
+2. **Engine and Claude key.** Offline (free) or Claude, the model and effort, and your API key.
+   The key is sent only to api.anthropic.com, is never written into a strategy or run file, and
+   is saved in this browser only if you tick "Remember". **Test key** makes one tiny call. Choose the
+   memory to score with: none, this browser's memory, the 100-item mock memory, or an uploaded
+   memory JSON. The Claude scoring prompt can be edited, for example to A/B-test a prompt against a
+   baseline run.
+3. **Test strategy.**
+   * Runs per order: how many times each order is scored, for repeatability.
+   * Which orders: all, a stratified sample of N, or N per scenario.
+   * The decision threshold.
+   * Robustness edits.
+   * The LLM judge, with its own editable prompt.
+   * Parallel calls, a budget cap, the drift baseline (a saved run or an uploaded run JSON), the run
+     name and the seed.
+4. **KPI definitions.**
+   * Turn any of the 10 KPIs off, rename it, reword the question it answers, and set its pass/warn
+     levels.
+   * Add **custom KPIs defined by a prompt**. The LLM judge scores every order 0–1 against each
+     prompt, and pass/warn apply to the mean. "Add example KPIs" adds three to start from.
+   * The scenario expectations (tiers, signals, paired controls) are editable as JSON.
+   * The whole strategy exports and imports as JSON, and the CLI accepts an exported strategy as
+     `--expectations`.
+5. **Run.**
+   * The plan shows the call count, input tokens measured on your orders, the cost at list prices
+     and a rough duration.
+   * A paid run needs a ticked confirmation that states the number of calls and the cost.
+   * Progress shows spend and time left. **Cancel** keeps what was scored and **Resume** continues.
+
+The report appears on the page with downloads for the HTML report, the run JSON and kpis.json.
+**Recompute** applies changed KPI settings without re-scoring. Runs are kept in the browser
+(IndexedDB): open a run's report, use it as the drift baseline, download it or delete it, and
+import run JSON files made by the CLI.
+
+## Quick start (CLI)
 
 ```bash
 cd order-experience-scoring
@@ -86,6 +130,13 @@ one editable file. After an edit, re-run `report.mjs`; no re-scoring is needed.
   * `gap`: names a fault the extractor has no event type for.
   * `pairedControl`: the no-fault scenario it must score below.
 * `thresholds`: the pass/warn levels per KPI. `also` adds secondary checks; the worst grade wins.
+* `kpis.<id>` (optional): `{ "enabled": false }` drops a KPI; `name` and `question` relabel it.
+* `customKpis` (optional): `[{ "id": "ck1", "name": "...", "prompt": "what the judge checks", "pass": 0.8, "warn": 0.6 }]`.
+  Scored by the judge (`--judge anthropic`), numbered from 11.
+* `judgeSystemPrompt` (optional): replaces the judge's system prompt.
+
+`--expectations` also accepts a strategy exported from the Evaluation page. Its judge and scoring
+prompts are used too. `--scoring-prompt <file>` replaces the Claude scoring system prompt for one run.
 
 ## Guarantees
 
@@ -99,9 +150,11 @@ one editable file. After an edit, re-run `report.mjs`; no re-scoring is needed.
 
 ## Files
 
+* `../eval.html`, `../js/eval-app.js`, `../css/eval.css`: the Evaluation page.
 * `run.mjs`: the runner CLI.
 * `report.mjs`: the report CLI. `--fail-on fail` makes it usable as a CI gate.
-* `lib/dataset.mjs`: CSV parsing, the zip reader, stratified sampling and leakage stripping.
+* `lib/dataset-core.mjs`: CSV parsing, the zip reader, stratified sampling and leakage stripping (browser-safe).
+* `lib/dataset.mjs`: Node file and zip loading on top of it.
 * `lib/engines.mjs`: the offline and Claude engines, retries, pricing and trial records.
 * `lib/runner.mjs`: trials, perturbations, the judge, the budget cap and resume.
 * `lib/perturb.mjs`: the robustness edits.

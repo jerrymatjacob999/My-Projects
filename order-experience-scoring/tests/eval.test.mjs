@@ -80,15 +80,15 @@ test('CSV parser handles quoted commas, escaped quotes and newlines', () => {
   assert.equal(rows[1].c, 'z');
 });
 
-test('dataset opens straight from a zip (stored and deflated entries)', () => {
+test('dataset opens straight from a zip (stored and deflated entries)', async () => {
   const zip = tmpDataset();
   assert.ok(readZip(fs.readFileSync(zip)).names.includes('data/order_index.csv'));
-  const ds = openDataset(zip);
+  const ds = await openDataset(zip);
   assert.equal(ds.index.length, 5);
   const row = ds.index.find((r) => r.label === 'FAILURE');
   assert.equal(row.scenarioId, 'B1');
   assert.equal(row.orderSummary, 'Narrative, with a comma and "quotes"');
-  assert.equal(ds.load(row).orderId, row.orderId);
+  assert.equal((await ds.load(row)).orderId, row.orderId);
 });
 
 test('the scorer never sees the ground-truth narrative', () => {
@@ -141,7 +141,7 @@ test('perturbations change names, dates and ids but not the offline score', asyn
 });
 
 test('offline run produces all ten KPIs and a report', async () => {
-  const ds = openDataset(tmpDataset());
+  const ds = await openDataset(tmpDataset());
   const engine = makeEngine({ engine: 'offline' });
   const run = await runEval({ dataset: ds, rows: ds.index, engine, trials: 2, perturb: ['rename', 'shift'], meta: { name: 'test', memory: 'none' } });
   assert.equal(run.orders.length, 5);
@@ -174,7 +174,7 @@ test('offline run produces all ten KPIs and a report', async () => {
 });
 
 test('Claude engine: independent trials, no narrative in the request, repeatability and cost measured', async () => {
-  const ds = openDataset(tmpDataset());
+  const ds = await openDataset(tmpDataset());
   const bodies = [];
   let call = 0;
   const fetchImpl = async (url, init) => {
@@ -222,7 +222,7 @@ test('transient API errors are retried; permanent ones are recorded, not thrown'
 });
 
 test('budget cap stops a run early and the run can be resumed', async () => {
-  const ds = openDataset(tmpDataset());
+  const ds = await openDataset(tmpDataset());
   const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ model: 'claude-opus-5-5', usage: { input_tokens: 100000, output_tokens: 0 }, content: [{ type: 'tool_use', name: 'submit_order_experience_score', input: { events: [], overallScore: 80, summary: '', confidence: 'low' } }] }) });
   const engine = makeEngine({ engine: 'anthropic', apiKey: 'k', fetchImpl });
   const run = await runEval({ dataset: ds, rows: ds.index, engine, trials: 1, budgetUsd: 0.75, concurrency: 1 });
@@ -240,4 +240,113 @@ test('CLI options parse and reject typos', () => {
   assert.equal(a.budgetUsd, 20);
   assert.throws(() => parseArgs(['--perturb', 'shuffle']));
   assert.throws(() => parseArgs(['--trails', '3']));
+});
+
+// ---------------------------------------------------------------- Evaluation page features
+
+import { zipDirectory, normaliseIndex } from '../eval/lib/dataset-core.mjs';
+import { estimateRun } from '../eval/lib/engines.mjs';
+import { judgeOne, judgeTool } from '../eval/lib/judge.mjs';
+
+const CUSTOM = [
+  { id: 'ck1', name: 'Cites evidence', prompt: 'The explanation cites concrete facts.', pass: 0.8, warn: 0.6 },
+  { id: 'ck2', name: 'Credits recovery', prompt: 'Good recovery is credited.', pass: 0.8, warn: 0.6 },
+];
+const judgeFetch = (custom) => async (url, init) => {
+  const body = JSON.parse(init.body);
+  if (body.tools[0].name === 'submit_judgement') {
+    return { ok: true, status: 200, json: async () => ({ model: 'claude-opus-5-5', usage: { input_tokens: 100, output_tokens: 50 }, content: [{ type: 'tool_use', name: 'submit_judgement', input: { rootCause: 'identified', rootCauseNote: 'n', unsupportedClaims: [], severity: 'about_right', expectedMin: 40, expectedMax: 70, custom } }] }) };
+  }
+  return { ok: true, status: 200, json: async () => ({ model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: 'tool_use', name: 'submit_order_experience_score', input: { events: [], overallScore: 80, summary: 's', confidence: 'low' } }] }) };
+};
+
+test('browser zip reader works with an async inflate (DecompressionStream stand-in)', async () => {
+  const bytes = new Uint8Array(makeZip([['__MACOSX/._x.json', 'junk', false], ['d/order_index.csv', indexCsv(), true], ['d/a.json', '{"a":1}', true]]));
+  const zip = zipDirectory(bytes, async (u8) => new Uint8Array(zlib.inflateRawSync(u8)));
+  assert.deepEqual(zip.names, ['d/order_index.csv', 'd/a.json'], '__MACOSX entries are dropped');
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(await zip.read('d/a.json'))), { a: 1 });
+  const rows = normaliseIndex(parseCsv(new TextDecoder().decode(await zip.read('d/order_index.csv'))));
+  assert.equal(rows.length, 5);
+  const bare = normaliseIndex([{ file: 'x.json' }])[0];
+  assert.deepEqual([bare.orderId, bare.label, bare.scenarioId], ['x.json', 'UNLABELED', ''], 'an index without labels still loads');
+});
+
+test('judge returns custom KPI scores as a clamped map, and none of root cause/severity without a narrative', async () => {
+  const tool = judgeTool(CUSTOM);
+  assert.deepEqual(tool.schema.properties.custom.items.properties.id.enum, ['ck1', 'ck2']);
+  assert.ok(tool.schema.required.includes('custom'));
+  const settings = { provider: 'anthropic', apiKey: 'k', model: 'claude-opus-5-5', effort: 'low' };
+  const trial = { score: 60, band: 'Fair', summary: 's', keyDrivers: [], events: [['v2-e1', 'SCHEDULE_CHANGE', -12, 'why']] };
+  let sentSystem = '';
+  const fetchImpl = async (url, init) => { sentSystem = JSON.parse(init.body).system; return judgeFetch([{ id: 'ck1', score: 1.4, reason: 'a' }, { id: 'ck2', score: 0.3, reason: 'b' }])(url, init); };
+  const j = await judgeOne(settings, { row: { label: 'FAILURE' }, summary: null, trial, systemPrompt: 'MY JUDGE PROMPT', customKpis: CUSTOM }, fetchImpl);
+  assert.equal(sentSystem, 'MY JUDGE PROMPT', 'an edited judge prompt is sent as the system prompt');
+  assert.deepEqual(j.custom, { ck1: { score: 1, reason: 'a' }, ck2: { score: 0.3, reason: 'b' } });
+  assert.equal(j.rootCause, 'not_applicable');
+  assert.equal(j.severity, 'not_applicable');
+});
+
+test('custom KPIs, KPI overrides and unlabelled data in the report', async () => {
+  const ds = await openDataset(tmpDataset());
+  const rows = ds.index.map((r) => ({ ...r, label: 'UNLABELED', scenarioId: '' }));
+  const fetchImpl = judgeFetch([{ id: 'ck1', score: 0.9, reason: 'ok' }, { id: 'ck2', score: 0.5, reason: 'weak' }]);
+  const engine = makeEngine({ engine: 'anthropic', apiKey: 'k', fetchImpl });
+  const judge = { settings: { provider: 'anthropic', apiKey: 'k', model: 'claude-opus-5-5', effort: 'low' }, customKpis: CUSTOM };
+  const run = await runEval({ dataset: ds, rows, engine, trials: 1, judge, fetchImpl });
+  assert.deepEqual(run.meta.customKpis.map((c) => c.id), ['ck1', 'ck2'], 'custom KPI definitions travel with the run');
+
+  const exp = { ...EXP, kpis: { robustness: { enabled: false }, accuracy: { name: 'Fault accuracy', question: 'Q?' } } };
+  const report = computeReport(run, { expectations: exp });
+  const K = Object.fromEntries(report.kpis.map((k) => [k.id, k]));
+  assert.ok(!K.robustness, 'a disabled KPI is left out');
+  assert.equal(K.accuracy.name, 'Fault accuracy');
+  assert.equal(K.accuracy.question, 'Q?');
+  assert.equal(K.accuracy.status, 'not_measured', 'no labels: accuracy is not measured, not failed');
+  assert.equal(K.ck1.n, 11); assert.equal(K.ck1.custom, true);
+  assert.equal(K.ck1.metrics.meanScore, 0.9); assert.equal(K.ck1.status, 'pass');
+  assert.equal(K.ck2.metrics.meanScore, 0.5); assert.equal(K.ck2.status, 'fail');
+  const html = renderHtml(report);
+  assert.ok(html.includes('Cites evidence') && html.includes('Credits recovery'));
+  assert.ok(!html.includes('id="kpi-robustness"'));
+  assert.ok(!/\bNaN\b|undefined/.test(html), 'no NaN or undefined leaks into the report');
+});
+
+test('cancelling a run keeps what was scored and resume completes it', async () => {
+  const ds = await openDataset(tmpDataset());
+  const engine = makeEngine({ engine: 'offline' });
+  let n = 0;
+  const run = await runEval({ dataset: ds, rows: ds.index, engine, trials: 2, shouldStop: () => n >= 3, onProgress: () => { n++; } });
+  assert.ok(run.meta.cancelled);
+  const scored = run.orders.reduce((s, o) => s + o.trials.filter(Boolean).length, 0);
+  assert.ok(scored >= 3 && scored < 10);
+  const done = await runEval({ dataset: ds, rows: ds.index, engine, trials: 2, previous: run });
+  assert.ok(!done.meta.cancelled);
+  assert.ok(done.orders.every((o) => o.trials.length === 2 && o.trials.every((t) => typeof t.score === 'number')));
+});
+
+test('an edited scoring prompt replaces the system prompt and marks the engine', async () => {
+  let system = '';
+  const fetchImpl = async (url, init) => { system = JSON.parse(init.body).system; return judgeFetch([])(url, init); };
+  const engine = makeEngine({ engine: 'anthropic', apiKey: 'k', systemPrompt: 'CUSTOM SCORING PROMPT', fetchImpl });
+  assert.match(engine.id, /\/custom-prompt$/);
+  await engine.score(loadSample('goodwill-voucher-after-delay.json'));
+  assert.equal(system, 'CUSTOM SCORING PROMPT');
+});
+
+test('cost estimate counts scoring and judge calls at list prices', () => {
+  const e = estimateRun({ engine: 'anthropic', model: 'claude-opus-5-5', effort: 'high', orders: 10, trials: 3, perturbCount: 2, judge: true, inputTokens: 3000, customKpis: 2 });
+  assert.equal(e.scoringCalls, 50); assert.equal(e.judgeCalls, 10); assert.equal(e.paidCalls, 60);
+  assert.ok(Math.abs(e.perCallUsd - (3000 * 4 + 4000 * 20) / 1e6) < 1e-12);
+  assert.ok(e.totalUsd > 50 * e.perCallUsd);
+  const off = estimateRun({ engine: 'offline', model: 'claude-opus-5-5', orders: 10, trials: 3 });
+  assert.equal(off.totalUsd, 0); assert.equal(off.paidCalls, 0);
+});
+
+test('a strategy exported from the Evaluation page works as CLI expectations', async () => {
+  const { expectationsFrom } = await import('../eval/lib/kpis.mjs');
+  const strategy = { trials: 3, judgePrompt: 'J', scoringPrompt: 'S', expectations: { ...EXP, customKpis: CUSTOM } };
+  const e = expectationsFrom(strategy);
+  assert.equal(e.judgeSystemPrompt, 'J'); assert.equal(e.scoringSystemPrompt, 'S');
+  assert.equal(e.customKpis.length, 2); assert.equal(e.decisionThreshold, EXP.decisionThreshold);
+  assert.equal(expectationsFrom(EXP), EXP, 'a plain expectations file passes through');
 });

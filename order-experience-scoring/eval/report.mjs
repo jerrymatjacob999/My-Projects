@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeReport } from './lib/kpis.mjs';
+import { computeReport, expectationsFrom } from './lib/kpis.mjs';
 import { renderHtml, renderMarkdown } from './lib/report-html.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +32,7 @@ function parse(argv) {
 export function buildReport({ runFile, baselineFile, expectationsFile }) {
   const run = JSON.parse(fs.readFileSync(runFile, 'utf8'));
   const baseline = baselineFile ? JSON.parse(fs.readFileSync(baselineFile, 'utf8')) : null;
-  const expectations = JSON.parse(fs.readFileSync(expectationsFile, 'utf8'));
+  const expectations = expectationsFrom(JSON.parse(fs.readFileSync(expectationsFile, 'utf8')));
   return computeReport(run, { baseline, expectations });
 }
 

@@ -16,11 +16,15 @@
    "reid"
   ],
   "judge": null,
+  "customKpis": [],
   "seed": 7,
-  "startedAt": "2026-12-15T09:32:15.127Z",
-  "finishedAt": "2026-12-15T09:32:27.698Z",
+  "startedAt": "2026-12-15T09:42:19.803Z",
+  "finishedAt": "2026-12-15T09:42:31.306Z",
   "spentUsd": 0,
   "stoppedByBudget": false,
+  "cancelled": false,
+  "threshold": 70,
+  "labelled": 1000,
   "orders": 1000,
   "failures": 820,
   "controls": 180,
@@ -30,7 +34,7 @@
    "name": "offline-no-memory",
    "memory": "none"
   },
-  "generatedAt": "2026-12-15T09:32:36.217Z"
+  "generatedAt": "2026-12-15T09:51:48.700Z"
  },
  "kpis": [
   {

@@ -16,17 +16,21 @@
    "reid"
   ],
   "judge": null,
+  "customKpis": [],
   "seed": 7,
-  "startedAt": "2026-12-15T09:32:04.383Z",
-  "finishedAt": "2026-12-15T09:32:14.943Z",
+  "startedAt": "2026-12-15T09:42:08.451Z",
+  "finishedAt": "2026-12-15T09:42:19.631Z",
   "spentUsd": 0,
   "stoppedByBudget": false,
+  "cancelled": false,
+  "threshold": 70,
+  "labelled": 1000,
   "orders": 1000,
   "failures": 820,
   "controls": 180,
   "scenarios": 56,
   "baseline": null,
-  "generatedAt": "2026-12-15T09:32:36.441Z"
+  "generatedAt": "2026-12-15T09:51:48.527Z"
  },
  "kpis": [
   {
@@ -221,7 +225,7 @@
    ],
    "value": null,
    "display": "no baseline",
-   "label": "run with --baseline to measure",
+   "label": "needs a baseline run",
    "status": "not_measured",
    "threshold": {
     "metric": "meanAbsDelta",
@@ -2684,7 +2688,7 @@
     "errorRate": 0,
     "retriedCalls": 0,
     "latencyP50Ms": 1,
-    "latencyP95Ms": 1,
+    "latencyP95Ms": 2,
     "meanInputTokens": 0,
     "meanOutputTokens": 0,
     "costUsd": 0,

@@ -175,21 +175,22 @@ const stat = (label, value, sub = '') => `<div class="stat"><div class="sl">${es
 
 function scorecard(kpis) {
   return `<div class="cards">${kpis.map((k) => `
-  <a class="card ${k.main ? 'main' : ''}" href="#kpi-${k.id}">
-    <div class="ch"><span class="kn">${k.n}</span><span class="kt">${esc(k.name)}</span>${k.main ? '<span class="tag">main</span>' : ''}</div>
+  <a class="card ${k.main ? 'main' : ''}" href="#kpi-${esc(k.id)}">
+    <div class="ch"><span class="kn">${k.n}</span><span class="kt">${esc(k.name)}</span>${k.main ? '<span class="tag">main</span>' : k.custom ? '<span class="tag">custom</span>' : ''}</div>
     <div class="kv">${esc(k.display)}</div>
     <div class="kl">${esc(k.label)}</div>
     <div class="kf">${pill(k.status)}${k.threshold && k.status !== 'not_measured' ? `<span class="th">pass ${k.threshold.higherIsBetter ? '≥' : '≤'} ${fmtTh(k.threshold)}</span>` : ''}</div>
   </a>`).join('')}</div>`;
 }
-const fmtTh = (t) => (['balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate'].includes(t.metric) ? pct(t.pass, 0) : t.metric === 'auc' ? t.pass : `${t.pass} pts`);
+const fmtTh = (t) => (t.metric === 'meanScore' ? t.pass : ['balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate'].includes(t.metric) ? pct(t.pass, 0) : t.metric === 'auc' ? t.pass : `${t.pass} pts`);
 
 function section(k, body) {
-  return `<section id="kpi-${k.id}" class="kpi"><h2><span class="kn">${k.n}</span>${esc(k.name)} ${pill(k.status)}</h2><p class="q">${esc(k.question)}</p>${body}</section>`;
+  return `<section id="kpi-${esc(k.id)}" class="kpi"><h2><span class="kn">${k.n}</span>${esc(k.name)} ${pill(k.status)}</h2><p class="q">${esc(k.question)}</p>${body}</section>`;
 }
 
 function sAccuracy(k, report, thr) {
   const m = k.metrics;
+  if (k.value == null) return section(k, `<p class="note">Accuracy needs orders labelled FAILURE and CONTROL. Upload an index CSV with a <code>label</code> column (and <code>scenarioId</code> for the scenario KPIs), or label the orders on the Evaluation page.</p>`);
   const binLabels = ['<40', '40–49', '50–59', '60–64', '65–69', '70–74', '75–79', '80–84', '85–89', '90+'];
   const bins = report.distribution.failure.map((b, i) => ({ label: binLabels[i], failure: b.n, control: report.distribution.control[i].n }));
   const nf = m.tp + m.fn, nc = m.tn + m.fp;
@@ -219,13 +220,13 @@ function sDrift(k, report) {
     const b = report.meta.baseline;
     const hl = ['−40…−20', '−20…−10', '−10…−5', '−5…−2', '−2…−0.5', '≈0', '0.5…2', '2…5', '5…10', '10…20', '20…40'];
     body += `<p class="note">Baseline: <b>${esc(b?.name || '')}</b> (${esc(b?.engine || '')}, memory ${esc(b?.memory || 'n/a')}). Current: <b>${esc(report.meta.name)}</b> (${esc(report.meta.engine)}, memory ${esc(report.meta.memory)}). Δ = current − baseline, per order (median over trials).</p>
-    <div class="stats">${stat('Mean |Δ|', `${m.meanAbsDelta} pts`)}${stat('Mean Δ', `${signed(m.meanDelta)} pts`, m.meanDelta < 0 ? 'scores fell on average' : m.meanDelta > 0 ? 'scores rose on average' : '')}${stat('p95 |Δ|', `${m.p95AbsDelta} pts`, `max ${m.maxAbsDelta}`)}${stat('Band changed', pct(m.bandChangeRate), `${m.changedOrders} orders moved at all`)}${stat('Verdict flipped', pct(m.verdictFlipRate))}${stat('PSI', m.psi, m.psi < 0.1 ? 'stable' : m.psi < 0.25 ? 'moderate shift' : 'major shift')}${stat('Balanced accuracy', `${pct(m.baselineBalancedAccuracy)} → ${pct(m.currentBalancedAccuracy)}`)}</div>
+    <div class="stats">${stat('Mean |Δ|', `${m.meanAbsDelta} pts`)}${stat('Mean Δ', `${signed(m.meanDelta)} pts`, m.meanDelta < 0 ? 'scores fell on average' : m.meanDelta > 0 ? 'scores rose on average' : '')}${stat('p95 |Δ|', `${m.p95AbsDelta} pts`, `max ${m.maxAbsDelta}`)}${stat('Band changed', pct(m.bandChangeRate), `${m.changedOrders} orders moved at all`)}${stat('Verdict flipped', pct(m.verdictFlipRate))}${stat('PSI', m.psi, m.psi < 0.1 ? 'stable' : m.psi < 0.25 ? 'moderate shift' : 'major shift')}${Number.isFinite(m.currentBalancedAccuracy) ? stat('Balanced accuracy', `${pct(m.baselineBalancedAccuracy)} → ${pct(m.currentBalancedAccuracy)}`) : ''}</div>
     <div class="two"><div><h3>Mean Δ by category</h3>${hBars(k.byCategory.map((c) => ({ label: c.key, value: c.meanDelta, tip: `${c.key}: mean Δ ${signed(c.meanDelta)} pts, mean |Δ| ${c.meanAbsDelta} (n=${c.n})` })), { colorBySign: true, fmt: (v) => signed(v, 1), labelW: 200, width: 560, title: 'Mean score change by category' })}
       ${details('Table', table(['Category', 'Orders', 'Mean Δ', 'Mean |Δ|'], k.byCategory.map((c) => [esc(c.key), c.n, signed(c.meanDelta), c.meanAbsDelta])))}</div>
     <div><h3>Distribution of Δ</h3>${hBars(k.histogram.map((h, i) => ({ label: `${hl[i]} pts`, value: h.n, cls: i < 5 ? 'neg' : i === 5 ? 'mid' : 'pos', tip: `${h.n} orders moved ${hl[i]} pts` })), { labelW: 110, width: 420, fmt: (v) => num(v, 0), title: 'Histogram of per-order score change' })}</div></div>
     <h3>Largest moves</h3>${table(['Order', 'Scenario', 'Label', 'Baseline', 'Current', 'Δ'], k.topMoves.map((t) => [esc(t.orderId), esc(t.scenarioId), esc(t.label.toLowerCase()), t.base, t.current, signed(t.delta, 1)]))}`;
   } else {
-    body += `<p class="note">No baseline run was given, so drift against a reference cannot be measured. Pass <code>--baseline &lt;run.json&gt;</code> to <code>report.mjs</code> (for example the previous model, prompt or memory version).</p>`;
+    body += `<p class="note">No baseline run was given, so drift against a reference cannot be measured. Choose a baseline run (in the Evaluation page's test strategy, or <code>--baseline &lt;run.json&gt;</code> for <code>report.mjs</code>), for example the previous model, prompt or memory version.</p>`;
   }
   if (k.trialMeans) body += `<h3>Within-run drift</h3><p class="note">Mean score per trial over the same orders: ${k.trialMeans.map((t) => `trial ${t.trial} ${t.mean}`).join(', ')} (trial ${k.trialMeans.length} − trial 1 = ${signed(m.trialDrift)} pts).</p>`;
   if (k.byMonth?.length) {
@@ -318,7 +319,17 @@ function sOps(k) {
   <p class="note">Models seen: ${esc((m.models || []).join(', ') || 'n/a')}.</p>`);
 }
 
+function sCustom(k) {
+  const m = k.metrics;
+  if (k.value == null) return section(k, '<p class="note">Custom KPIs are scored by the LLM judge. Turn the judge on for the run to measure this one.</p>');
+  return section(k, `
+  <p class="note">Defined by prompt. The judge scored every judged order from 0 (fails) to 1 (fully meets it).</p>
+  <div class="stats">${stat('Mean score', num(m.meanScore, 2), `${m.judged} orders judged`)}${stat(`Orders scoring ${m.orderPassLine}+`, pct(m.ordersPassing))}${k.byLabel.map((b) => stat(`Mean, ${b.key.toLowerCase()}`, num(b.mean, 2), `${b.n} orders`)).join('')}</div>
+  <h3>Lowest-scored orders</h3>${table(['Order', 'Scenario', 'Score', "Judge's reason"], k.worst.map((w) => [esc(w.orderId), esc(w.scenarioId || '—'), num(w.score, 2), esc(w.reason)]))}`);
+}
+
 function scenarioTable(report) {
+  if (!report.scenarios.length) return '';
   return `<section id="scenarios"><h2>All scenarios</h2>
   ${table(['Scenario', 'Label', 'n', 'Mean', 'SD', 'Range', 'Expected', 'In range', 'Verdict right', 'Detected', 'Repeat SD', 'Drift Δ', 'Extractor gap'],
     report.scenarios.map((s) => [`<b>${esc(s.scenarioId)}</b> ${esc(s.name)}<div class="sub">${esc(s.category)}</div>`, esc(s.label.toLowerCase()), s.n, s.mean, s.sd, `${s.min}–${s.max}`, s.expected ? `${s.expected[0]}–${s.expected[1]}` : '—', s.inRange == null ? '—' : pct(s.inRange, 0), `<span class="${s.correct < 0.5 ? 'badtxt' : ''}">${pct(s.correct, 0)}</span>`, s.detected == null ? '—' : pct(s.detected, 0), s.repeatSd, s.drift == null ? '—' : signed(s.drift, 1), esc(s.gap || '')]), { cls: 'wide' })}</section>`;
@@ -330,11 +341,12 @@ function methodology(report) {
   <li><b>Ground truth.</b> Labels (FAILURE/CONTROL), scenario and category come from the dataset index only. The scorer never sees them: the harness deletes <code>orderSummary</code> (the narrative of what went wrong) from every order before scoring and never passes the file name. Only the optional LLM judge reads the narrative.</li>
   <li><b>Same code as the app.</b> Every score goes through <code>scoreOrder()</code> from <code>js/scorer.js</code>, with memory loaded read-only. The memory's "previous score" anchoring is off, so repeated trials are independent.</li>
   <li><b>Per-order score.</b> KPIs use the median over trials; repeatability uses every trial.</li>
-  <li><b>Decision threshold.</b> A score below ${report.kpis[0].metrics.threshold} (Fair or Poor) is read as "the customer had a failed experience". Change it with <code>decisionThreshold</code> in <code>eval/config/expectations.json</code>.</li>
+  <li><b>Decision threshold.</b> A score below ${report.meta.threshold ?? 70} (Fair or Poor) is read as "the customer had a failed experience". Change it with <code>decisionThreshold</code> in <code>eval/config/expectations.json</code>.</li>
   <li><b>Expected ranges, signals and pairs are reviewer assumptions</b> in <code>eval/config/expectations.json</code>: a severity tier per scenario, the event types that show its root cause, and a no-fault control that shares its context. Edit them and re-run <code>report.mjs</code>; no re-scoring is needed.</li>
   <li><b>Drift</b> compares two runs order by order (PSI on fixed score bins); within-run drift compares trial means; temporal drift checks residuals against the month an order was created.</li>
   <li><b>Robustness</b> edits change nothing about the experience: names, dates (all shifted by the same amount) and identifiers. Free-text dates inside notes are not shifted.</li>
   <li><b>Costs</b> use list prices per million tokens and the usage each API call reports.</li>
+  ${report.kpis.some((k) => k.custom) ? `<li><b>Custom KPIs</b> are defined by prompt and scored 0–1 by the LLM judge, one call per order for all of them: ${report.kpis.filter((k) => k.custom).map((k) => `<i>${esc(k.name)}</i> — “${esc(k.prompt)}”`).join('; ')}.</li>` : ''}
   </ul>
   <p class="note">Run ${esc(mt.name)} · engine ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${mt.trials} trial(s) · sample ${esc(mt.sample)} of ${num(mt.datasetOrders, 0)} orders · seed ${mt.seed} · started ${esc(mt.startedAt)} · report generated ${esc(mt.generatedAt)}.</p></section>`;
 }
@@ -406,7 +418,7 @@ const btn=document.querySelector('.themebtn');btn&&btn.addEventListener('click',
 
 export function renderHtml(report) {
   const mt = report.meta;
-  const thr = report.kpis.find((k) => k.id === 'accuracy').metrics.threshold;
+  const thr = mt.threshold ?? 70;
   const K = Object.fromEntries(report.kpis.map((k) => [k.id, k]));
   const counts = report.kpis.reduce((o, k) => ({ ...o, [k.status]: (o[k.status] || 0) + 1 }), {});
   return `<!DOCTYPE html>
@@ -416,22 +428,23 @@ export function renderHtml(report) {
 <div class="wrap">
 <header><button class="themebtn" type="button">Light / dark</button>
 <h1>Order experience score — evaluation report</h1>
-<div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.baseline ? ` · baseline ${esc(mt.baseline.name)}` : ''}</div>
+<div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control${mt.orders - mt.failures - mt.controls ? `, ${num(mt.orders - mt.failures - mt.controls, 0)} unlabelled` : ''}, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.baseline ? ` · baseline ${esc(mt.baseline.name)}` : ''}</div>
 <div class="meta">${counts.pass || 0} pass · ${counts.warn || 0} warn · ${counts.fail || 0} fail · ${counts.not_measured || 0} not measured</div>
-<nav class="toc"><a href="#findings">Findings</a>${report.kpis.map((k) => `<a href="#kpi-${k.id}">${k.n}. ${esc(k.name)}</a>`).join('')}<a href="#scenarios">All scenarios</a><a href="#method">Method</a></nav>
+<nav class="toc"><a href="#findings">Findings</a>${report.kpis.map((k) => `<a href="#kpi-${esc(k.id)}">${k.n}. ${esc(k.name)}</a>`).join('')}<a href="#scenarios">All scenarios</a><a href="#method">Method</a></nav>
 </header>
 ${scorecard(report.kpis)}
-<section id="findings"><h2>Findings</h2><ul class="findings">${report.findings.map((f) => `<li>${pill(f.kind || 'not_measured')}<div><b>${esc(f.title)}</b><p>${esc(f.text)}</p></div></li>`).join('')}</ul></section>
-${sAccuracy(K.accuracy, report, thr)}
-${sDrift(K.drift, report)}
-${sRepeat(K.repeatability, report)}
-${sConsistency(K.consistency, report, thr)}
-${sDiscrimination(K.discrimination)}
-${sSeverity(K.severity)}
-${sDetection(K.detection)}
-${sGrounding(K.grounding)}
-${sRobust(K.robustness)}
-${sOps(K.operations)}
+<section id="findings"><h2>Findings</h2><ul class="findings">${report.findings.length ? '' : '<li><span></span><div><p>No findings.</p></div></li>'}${report.findings.map((f) => `<li>${pill(f.kind || 'not_measured')}<div><b>${esc(f.title)}</b><p>${esc(f.text)}</p></div></li>`).join('')}</ul></section>
+${K.accuracy ? sAccuracy(K.accuracy, report, thr) : ''}
+${K.drift ? sDrift(K.drift, report) : ''}
+${K.repeatability ? sRepeat(K.repeatability, report) : ''}
+${K.consistency ? sConsistency(K.consistency, report, thr) : ''}
+${K.discrimination ? sDiscrimination(K.discrimination) : ''}
+${K.severity ? sSeverity(K.severity) : ''}
+${K.detection ? sDetection(K.detection) : ''}
+${K.grounding ? sGrounding(K.grounding) : ''}
+${K.robustness ? sRobust(K.robustness) : ''}
+${K.operations ? sOps(K.operations) : ''}
+${report.kpis.filter((k) => k.custom).map(sCustom).join('')}
 ${scenarioTable(report)}
 ${methodology(report)}
 </div><div class="tip" role="status"></div><script>${SCRIPT}</script></body></html>`;

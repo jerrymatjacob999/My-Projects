@@ -23,14 +23,18 @@
 //   --resume                     continue an interrupted run from --out
 //   --index <csv>                index file, if not inside the dataset
 //   --seed <n>                   sampling / perturbation seed (default 7)
+//   --expectations <json>        expectations, or a strategy exported from the Evaluation page: thresholds,
+//                                judge/scoring prompts and custom KPIs (default eval/config/expectations.json)
+//   --scoring-prompt <file>      replace the Claude scoring system prompt (A/B-test a prompt; compare with --baseline)
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDataset, sampleRows, stripLeakage } from './lib/dataset.mjs';
-import { makeEngine, PRICING } from './lib/engines.mjs';
+import { makeEngine, estimateRun } from './lib/engines.mjs';
 import { runEval } from './lib/runner.mjs';
 import { PERTURBATIONS } from './lib/perturb.mjs';
+import { expectationsFrom } from './lib/kpis.mjs';
 import { extractTimeline } from '../js/extractor.js';
 import { scoringSystemPrompt, scoringUserMessage, SCORE_TOOL } from '../js/llm.js';
 
@@ -38,7 +42,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
 
 export function parseArgs(argv) {
-  const a = { engine: 'offline', model: 'claude-opus-5-5', effort: 'high', maxTokens: 16000, memory: path.join(APP, 'memory/seed-memory.json'), trials: 3, sample: 'all', perturb: Object.keys(PERTURBATIONS), judge: 'none', concurrency: 4, budgetUsd: Infinity, seed: 7 };
+  const a = { expectations: path.join(HERE, 'config/expectations.json'), engine: 'offline', model: 'claude-opus-5-5', effort: 'high', maxTokens: 16000, memory: path.join(APP, 'memory/seed-memory.json'), trials: 3, sample: 'all', perturb: Object.keys(PERTURBATIONS), judge: 'none', concurrency: 4, budgetUsd: Infinity, seed: 7 };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], v = () => { const x = argv[++i]; if (x === undefined) throw new Error(`${k} needs a value`); return x; };
     switch (k) {
@@ -62,6 +66,8 @@ export function parseArgs(argv) {
       case '--out': a.out = v(); break;
       case '--resume': a.resume = true; break;
       case '--seed': a.seed = Number(v()); break;
+      case '--expectations': a.expectations = v(); break;
+      case '--scoring-prompt': a.scoringPrompt = v(); break;
       case '-h': case '--help': a.help = true; break;
       default: throw new Error(`Unknown option ${k}`);
     }
@@ -79,27 +85,15 @@ export function loadMemory(file) {
   return { memory, label: `${path.basename(file)} (${memory.filter((m) => m.status === 'active').length} active)` };
 }
 
-// Assumed output tokens (adaptive thinking + the tool call) per scoring call, by effort. Real usage
-// is recorded on every call and reported by the operations KPI.
-const OUT_TOKENS = { low: 1500, medium: 2500, high: 4000, xhigh: 6000, max: 9000 };
-
-export function estimate({ dataset, rows, args, memory }) {
+export async function estimate({ dataset, rows, args, memory }) {
   const probe = rows.filter((_, i) => i % Math.max(1, Math.floor(rows.length / 40)) === 0).slice(0, 40);
-  const chars = probe.map((row) => {
-    const { history } = stripLeakage(dataset.load(row));
+  const chars = await Promise.all(probe.map(async (row) => {
+    const { history } = stripLeakage(await dataset.load(row));
     const timeline = extractTimeline(history);
-    return scoringSystemPrompt(80).length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: memory.filter((m) => m.status === 'active'), previous: null, baseline: 80 }).length;
-  });
-  const inTok = Math.round(chars.reduce((s, c) => s + c, 0) / chars.length / 3.2);
-  const outTok = OUT_TOKENS[args.effort] || 4000;
-  const scoringCalls = rows.length * (args.trials + args.perturb.length);
-  const judgeCalls = args.judge === 'anthropic' ? rows.length : 0;
-  const [pi, po] = PRICING[args.model] || [0, 0];
-  const jm = args.judgeModel || args.model;
-  const [ji, jo] = PRICING[jm] || [0, 0];
-  const perCall = (inTok * pi + outTok * po) / 1e6;
-  const judgePer = (2500 * ji + 2500 * jo) / 1e6;
-  return { orders: rows.length, scoringCalls, judgeCalls, inputTokensPerCall: inTok, outputTokensPerCall: outTok, perCallUsd: perCall, totalUsd: args.engine === 'offline' ? judgeCalls * judgePer : scoringCalls * perCall + judgeCalls * judgePer };
+    return (args.systemPrompt || scoringSystemPrompt(80)).length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: memory.filter((m) => m.status === 'active'), previous: null, baseline: 80 }).length;
+  }));
+  const inputTokens = Math.round(chars.reduce((s, c) => s + c, 0) / chars.length / 3.2);
+  return estimateRun({ engine: args.engine, model: args.model, effort: args.effort, judgeModel: args.judgeModel, orders: rows.length, trials: args.trials, perturbCount: args.perturb.length, judge: args.judge === 'anthropic', inputTokens, customKpis: args.customKpiCount || 0 });
 }
 
 async function main() {
@@ -108,11 +102,15 @@ async function main() {
     console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).map((l) => l.slice(3)).join('\n'));
     process.exit(args.help ? 0 : 1);
   }
-  const dataset = openDataset(args.data, { index: args.index });
+  const dataset = await openDataset(args.data, { index: args.index });
   const rows = sampleRows(dataset.index, args.sample, args.seed);
   const { memory, label: memoryLabel } = loadMemory(args.memory);
   const paid = args.engine !== 'offline' || args.judge !== 'none';
-  const est = estimate({ dataset, rows, args, memory });
+  const expectations = expectationsFrom(JSON.parse(fs.readFileSync(args.expectations, 'utf8')));
+  if (args.scoringPrompt) args.systemPrompt = fs.readFileSync(args.scoringPrompt, 'utf8');
+  else if (expectations.scoringSystemPrompt) args.systemPrompt = expectations.scoringSystemPrompt;
+  args.customKpiCount = (expectations.customKpis || []).filter((c) => c.enabled !== false).length;
+  const est = await estimate({ dataset, rows, args, memory });
 
   const date = new Date().toISOString().slice(0, 10);
   const name = args.name || `${args.engine === 'offline' ? 'offline' : args.model}-${date}`;
@@ -130,8 +128,8 @@ async function main() {
   if (paid && !args.yes) { console.log('\nThis run calls the Claude API and costs money. Re-run with --yes to start it (add --budget-usd to cap spend).'); process.exit(2); }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  const engine = makeEngine({ engine: args.engine, model: args.model, effort: args.effort, maxTokens: args.maxTokens, apiKey, memory });
-  const judge = args.judge === 'anthropic' ? { settings: { provider: 'anthropic', apiKey, model: args.judgeModel || args.model, effort: 'medium', maxTokens: 8000 } } : null;
+  const engine = makeEngine({ engine: args.engine, model: args.model, effort: args.effort, maxTokens: args.maxTokens, apiKey, memory, systemPrompt: args.systemPrompt });
+  const judge = args.judge === 'anthropic' ? { settings: { provider: 'anthropic', apiKey, model: args.judgeModel || args.model, effort: 'medium', maxTokens: 8000 }, systemPrompt: expectations.judgeSystemPrompt || undefined, customKpis: (expectations.customKpis || []).filter((c) => c.enabled !== false) } : null;
   if (judge && !apiKey) throw new Error('--judge anthropic needs ANTHROPIC_API_KEY in the environment.');
 
   const previous = args.resume && fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null;

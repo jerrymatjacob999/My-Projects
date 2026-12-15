@@ -5,7 +5,7 @@ offline/heuristic-v1 · memory none · 1000 orders · 3 trial(s)
 | # | KPI | Result | Status |
 |---|---|---|---|
 | 1 | Accuracy (main) | 64.4% — balanced accuracy | Fail |
-| 2 | Score drift (main) | no baseline — run with --baseline to measure | Not measured |
+| 2 | Score drift (main) | no baseline — needs a baseline run | Not measured |
 | 3 | Repeatability (main) | 0 pts — mean SD across trials | Pass |
 | 4 | Scenario consistency | 2.09 pts — median within-scenario SD | Pass |
 | 5 | Discrimination | 0.634 — ROC AUC | Fail |

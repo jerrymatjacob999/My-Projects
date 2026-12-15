@@ -31,12 +31,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * engine: 'offline' | 'anthropic'. Returns { id, settings, score(history) }.
  * score() never throws: errors are recorded on the trial so the ops KPI can count them.
  */
-export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effort = 'high', maxTokens = 16000, apiKey, memory = [], fetchImpl, retries = 4, backoffMs = 2000 } = {}) {
+export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effort = 'high', maxTokens = 16000, apiKey, memory = [], systemPrompt, fetchImpl, retries = 4, backoffMs = 2000 } = {}) {
   const store = frozenStore(memory);
-  const settings = engine === 'offline' ? { provider: 'offline' } : { provider: engine, apiKey, model, effort, maxTokens, baseUrl: '' };
+  const settings = engine === 'offline' ? { provider: 'offline' } : { provider: engine, apiKey, model, effort, maxTokens, baseUrl: '', ...(systemPrompt ? { systemPrompt } : {}) };
   if (engine !== 'offline' && !apiKey) throw new Error('The anthropic engine needs ANTHROPIC_API_KEY in the environment.');
   return {
-    id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model}/${effort}`,
+    id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model}/${effort}${systemPrompt ? '/custom-prompt' : ''}`,
     settings,
     async score(history) {
       const t0 = Date.now();
@@ -57,7 +57,7 @@ export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effo
 }
 
 /** Compact, serialisable record of one scoring trial. */
-export function trialRecord(history, out) {
+export function trialRecord(history, out, { rationales = false } = {}) {
   if (out.error) return { error: out.error, latencyMs: out.latencyMs };
   const r = out.result;
   let paths = 0, resolved = 0;
@@ -69,7 +69,7 @@ export function trialRecord(history, out) {
   return {
     score: r.overallScore,
     band: r.band,
-    events: r.events.map((e) => [e.id, e.type, e.impact]),
+    events: r.events.map((e) => (rationales ? [e.id, e.type, e.impact, String(e.rationale || '').slice(0, 400)] : [e.id, e.type, e.impact])),
     eventsWithEvidence: r.events.filter((e) => (e.citedPaths ? e.citedPaths.length : (e.evidence || []).length) > 0 || e.type === 'REVIEWER_CALIBRATION').length,
     evidence: { paths, resolved },
     memoryApplied: [...new Set(r.events.flatMap((e) => e.memoryApplied || []))].length,
@@ -81,4 +81,23 @@ export function trialRecord(history, out) {
     latencyMs: out.latencyMs,
     attempts: out.attempts,
   };
+}
+
+/** Assumed output tokens per scoring call (adaptive thinking + the tool call), by effort. */
+export const OUT_TOKENS = { low: 1500, medium: 2500, high: 4000, xhigh: 6000, max: 9000 };
+export const JUDGE_TOKENS = { input: 2500, output: 2500 };
+
+/**
+ * Cost estimate at list prices. inputTokens: measured mean per scoring call.
+ * Returns { scoringCalls, judgeCalls, perCallUsd, totalUsd, outputTokensPerCall }.
+ */
+export function estimateRun({ engine, model, effort = 'high', judgeModel, orders, trials, perturbCount = 0, judge = false, inputTokens = 3000, customKpis = 0 }) {
+  const scoringCalls = orders * (trials + perturbCount);
+  const judgeCalls = judge ? orders : 0;
+  const out = OUT_TOKENS[effort] || 4000;
+  const [pi, po] = PRICING[model] || [0, 0];
+  const [ji, jo] = PRICING[judgeModel || model] || [0, 0];
+  const perCallUsd = engine === 'offline' ? 0 : (inputTokens * pi + out * po) / 1e6;
+  const judgePer = ((JUDGE_TOKENS.input + 120 * customKpis) * ji + (JUDGE_TOKENS.output + 150 * customKpis) * jo) / 1e6;
+  return { scoringCalls, judgeCalls, perCallUsd, judgePerCallUsd: judgePer, outputTokensPerCall: out, inputTokensPerCall: inputTokens, totalUsd: scoringCalls * perCallUsd + judgeCalls * judgePer, paidCalls: (engine === 'offline' ? 0 : scoringCalls) + judgeCalls };
 }

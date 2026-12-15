@@ -27,7 +27,8 @@ export async function scoreOrder(history, { settings, store, fetchImpl } = {}) {
 async function scoreWithModel(history, timeline, memory, { settings, store, fetchImpl }) {
   const previous = store?.previousRun(timeline.orderId);
   const resp = await callModel(settings, {
-    system: scoringSystemPrompt(BASELINE),
+    // settings.systemPrompt lets the evaluation harness A/B-test prompt variants
+    system: settings.systemPrompt || scoringSystemPrompt(BASELINE),
     messages: [{ role: 'user', content: scoringUserMessage({ timeline, memory, previous, baseline: BASELINE }) }],
     tool: SCORE_TOOL,
   }, fetchImpl);

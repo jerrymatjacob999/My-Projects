@@ -56,8 +56,14 @@ function signalHit(trial, sc) {
 }
 
 // ------------------------------------------------------------------ KPI 1 accuracy
-function kpiAccuracy(rows, exp) {
+const LABELLED = (r) => r.o.label === 'FAILURE' || r.o.label === 'CONTROL';
+
+function kpiAccuracy(allRows, exp) {
   const thr = exp.decisionThreshold ?? 70;
+  const rows = allRows.filter(LABELLED);
+  if (!rows.some((r) => r.o.label === 'FAILURE') || !rows.some((r) => r.o.label === 'CONTROL')) {
+    return { value: null, display: 'not measured', label: 'needs FAILURE and CONTROL labels (upload an index CSV)', metrics: { threshold: thr } };
+  }
   const cm = { tp: 0, fn: 0, fp: 0, tn: 0 };
   for (const r of rows) {
     const predFail = r.score < thr;
@@ -110,7 +116,8 @@ function kpiDrift(rows, baseRows, exp) {
     const thr = exp.decisionThreshold ?? 70;
     const baAcc = (sel) => {
       const f = pairs.filter((p) => p.r.o.label === 'FAILURE'), c = pairs.filter((p) => p.r.o.label === 'CONTROL');
-      return (f.filter((p) => sel(p) < thr).length / (f.length || 1) + c.filter((p) => sel(p) >= thr).length / (c.length || 1)) / 2;
+      if (!f.length || !c.length) return NaN;
+      return (f.filter((p) => sel(p) < thr).length / f.length + c.filter((p) => sel(p) >= thr).length / c.length) / 2;
     };
     Object.assign(out.metrics, {
       pairedOrders: pairs.length,
@@ -135,16 +142,17 @@ function kpiDrift(rows, baseRows, exp) {
     out.metrics.trialDrift = r2(out.trialMeans[maxT - 1].mean - out.trialMeans[0].mean);
   }
   // temporal drift: residual vs the scenario mean, by month the order was created
-  const scenMean = new Map(groupBy(rows, (r) => r.o.scenarioId).map(([k, rs]) => [k, mean(rs.map((r) => r.score))]));
-  const dated = rows.filter((r) => /^\d{4}-\d{2}/.test(r.o.createdUtc || ''));
+  const scenMean = new Map(groupBy(rows, (r) => r.o.scenarioId || r.o.orderId).map(([k, rs]) => [k, mean(rs.map((r) => r.score))]));
+  const dated = rows.filter((r) => r.o.scenarioId && /^\d{4}-\d{2}/.test(r.o.createdUtc || ''));
   if (dated.length) {
-    out.byMonth = groupBy(dated, (r) => r.o.createdUtc.slice(0, 7)).map(([k, rs]) => ({ key: k, n: rs.length, residual: r2(mean(rs.map((r) => r.score - scenMean.get(r.o.scenarioId)))) })).sort((a, b) => a.key.localeCompare(b.key));
-    const x = dated.map((r) => Date.parse(r.o.createdUtc) / 864e5 / 30), y = dated.map((r) => r.score - scenMean.get(r.o.scenarioId));
+    const res = (r) => r.score - scenMean.get(r.o.scenarioId || r.o.orderId);
+    out.byMonth = groupBy(dated, (r) => r.o.createdUtc.slice(0, 7)).map(([k, rs]) => ({ key: k, n: rs.length, residual: r2(mean(rs.map(res))) })).sort((a, b) => a.key.localeCompare(b.key));
+    const x = dated.map((r) => Date.parse(r.o.createdUtc) / 864e5 / 30), y = dated.map(res);
     out.metrics.temporalSlopePer30d = r3(slope(x, y));
     out.metrics.maxMonthResidual = r2(Math.max(...out.byMonth.filter((m) => m.n >= 10).map((m) => Math.abs(m.residual)), 0));
   }
   if (out.value == null) {
-    out.value = null; out.display = 'no baseline'; out.label = 'run with --baseline to measure';
+    out.value = null; out.display = 'no baseline'; out.label = 'needs a baseline run';
   }
   return out;
 }
@@ -188,7 +196,7 @@ function kpiRepeatability(rows, exp) {
 
 // ------------------------------------------------------------------ KPI 4 scenario consistency
 function kpiConsistency(rows) {
-  const groups = groupBy(rows, (r) => r.o.scenarioId).filter(([, rs]) => rs.length >= 2);
+  const groups = groupBy(rows.filter((r) => r.o.scenarioId), (r) => r.o.scenarioId).filter(([, rs]) => rs.length >= 2);
   if (!groups.length) return { value: null, display: 'not measured', label: 'needs 2+ orders per scenario', metrics: {} };
   const byScenario = groups.map(([k, rs]) => {
     const s = rs.map((r) => r.score);
@@ -241,7 +249,7 @@ function kpiSeverity(rows, exp) {
     const xs = scored.filter((x) => x.sc.tier === k);
     return { key: k, label: t.label, range: [t.min, t.max], n: xs.length, inRange: xs.filter(inRange).length, rate: xs.length ? r3(xs.filter(inRange).length / xs.length) : null, meanScore: xs.length ? r1(mean(xs.map((x) => x.r.score))) : null, tooHigh: xs.filter((x) => x.r.score > t.max).length, tooLow: xs.filter((x) => x.r.score < t.min).length };
   }).filter((t) => t.n);
-  const judged = rows.filter((r) => r.o.judge && !r.o.judge.error && r.o.judge.severity);
+  const judged = rows.filter((r) => r.o.judge && !r.o.judge.error && r.o.judge.severity && r.o.judge.severity !== 'not_applicable');
   const judge = judged.length ? {
     n: judged.length, aboutRight: r3(judged.filter((r) => r.o.judge.severity === 'about_right').length / judged.length),
     tooLenient: r3(judged.filter((r) => r.o.judge.severity === 'too_lenient').length / judged.length), tooHarsh: r3(judged.filter((r) => r.o.judge.severity === 'too_harsh').length / judged.length),
@@ -345,7 +353,33 @@ function kpiOperations(run) {
   };
 }
 
+// ------------------------------------------------------------------ custom (prompt-defined) KPIs
+/** A KPI defined as a judge prompt: each judged order gets a 0-1 score for it. */
+function kpiCustom(rows, def) {
+  const scored = rows.filter((r) => r.o.judge?.custom?.[def.id]);
+  if (!scored.length) return { value: null, display: 'not measured', label: 'run with the LLM judge on', metrics: { judged: 0 } };
+  const v = scored.map((r) => r.o.judge.custom[def.id].score);
+  const passLine = def.orderPass ?? 0.5;
+  const byLabel = ['FAILURE', 'CONTROL', 'UNLABELED'].map((l) => { const x = scored.filter((r) => r.o.label === l); return x.length ? { key: l, n: x.length, mean: r3(mean(x.map((r) => r.o.judge.custom[def.id].score))) } : null; }).filter(Boolean);
+  return {
+    value: mean(v), display: r2(mean(v)).toFixed(2), label: `mean judge score (0-1) over ${scored.length} orders`,
+    metrics: { judged: scored.length, meanScore: r3(mean(v)), ordersPassing: r3(v.filter((x) => x >= passLine).length / v.length), orderPassLine: passLine },
+    byLabel,
+    worst: [...scored].sort((a, b) => a.o.judge.custom[def.id].score - b.o.judge.custom[def.id].score).slice(0, 8).map((r) => ({ orderId: r.o.orderId, scenarioId: r.o.scenarioId, score: r.o.judge.custom[def.id].score, reason: r.o.judge.custom[def.id].reason })),
+  };
+}
+
 // ------------------------------------------------------------------ assembly
+/**
+ * Accepts either an expectations file or a test strategy exported from the Evaluation page
+ * ({ ..., judgePrompt, scoringPrompt, expectations: {...} }) and returns expectations, with the
+ * judge prompt as judgeSystemPrompt and the scoring prompt as scoringSystemPrompt.
+ */
+export function expectationsFrom(doc) {
+  if (!doc || !doc.expectations) return doc || {};
+  return { ...doc.expectations, judgeSystemPrompt: doc.judgePrompt || doc.expectations.judgeSystemPrompt, scoringSystemPrompt: doc.scoringPrompt || doc.expectations.scoringSystemPrompt };
+}
+
 export function computeReport(run, { baseline = null, expectations = {} } = {}) {
   const rows = orderRows(run);
   const baseRows = baseline ? orderRows(baseline) : null;
@@ -360,9 +394,19 @@ export function computeReport(run, { baseline = null, expectations = {} } = {}) 
   k.grounding = kpiGrounding(rows);
   k.robustness = kpiRobustness(rows, k.repeatability);
   k.operations = kpiOperations(run);
-  const kpis = KPI_DEFS.map((d) => ({ ...d, ...k[d.id], status: status(d, k[d.id], expectations.thresholds), threshold: expectations.thresholds?.[d.id] || null }));
+  const over = expectations.kpis || {};
+  const kpis = KPI_DEFS.filter((d) => over[d.id]?.enabled !== false).map((d) => ({
+    ...d, ...(over[d.id]?.name ? { name: over[d.id].name } : {}), ...(over[d.id]?.question ? { question: over[d.id].question } : {}),
+    ...k[d.id], status: status(d, k[d.id], expectations.thresholds), threshold: expectations.thresholds?.[d.id] || null,
+  }));
+  const customDefs = (expectations.customKpis?.length ? expectations.customKpis : run.meta.customKpis || []).filter((c) => c && c.id && c.enabled !== false);
+  customDefs.forEach((c, i) => {
+    const res = kpiCustom(rows, c);
+    const th = { metric: 'meanScore', pass: c.pass ?? 0.8, warn: c.warn ?? 0.6, higherIsBetter: true };
+    kpis.push({ id: c.id, n: KPI_DEFS.length + i + 1, name: c.name, custom: true, prompt: c.prompt, question: c.prompt, ...res, status: status({ id: c.id }, res, { [c.id]: th }), threshold: th });
+  });
 
-  const scenarios = groupBy(rows, (r) => r.o.scenarioId).map(([sid, rs]) => {
+  const scenarios = groupBy(rows.filter((r) => r.o.scenarioId), (r) => r.o.scenarioId).map(([sid, rs]) => {
     const sc = expectations.scenarios?.[sid] || {};
     const tier = expectations.tiers?.[sc.tier];
     const s = rs.map((r) => r.score);
@@ -381,7 +425,7 @@ export function computeReport(run, { baseline = null, expectations = {} } = {}) 
   }).sort((a, b) => (a.label === b.label ? a.scenarioId.localeCompare(b.scenarioId, 'en', { numeric: true }) : a.label === 'FAILURE' ? -1 : 1));
 
   const report = {
-    meta: { ...run.meta, orders: rows.length, failures: rows.filter((r) => r.o.label === 'FAILURE').length, controls: rows.filter((r) => r.o.label === 'CONTROL').length, scenarios: scenarios.length, baseline: baseline ? { engine: baseline.meta.engine, name: baseline.meta.name, memory: baseline.meta.memory } : null, generatedAt: new Date().toISOString() },
+    meta: { ...run.meta, threshold: expectations.decisionThreshold ?? 70, labelled: rows.filter(LABELLED).length, orders: rows.length, failures: rows.filter((r) => r.o.label === 'FAILURE').length, controls: rows.filter((r) => r.o.label === 'CONTROL').length, scenarios: scenarios.length, baseline: baseline ? { engine: baseline.meta.engine, name: baseline.meta.name, memory: baseline.meta.memory } : null, generatedAt: new Date().toISOString() },
     kpis, scenarios,
     distribution: { failure: histogram(rows.filter((r) => r.o.label === 'FAILURE').map((r) => r.score), [0, 40, 50, 60, 65, 70, 75, 80, 85, 90, 101]), control: histogram(rows.filter((r) => r.o.label === 'CONTROL').map((r) => r.score), [0, 40, 50, 60, 65, 70, 75, 80, 85, 90, 101]) },
     bands: Object.fromEntries(BANDS.map((b) => [b, { failure: rows.filter((r) => r.o.label === 'FAILURE' && r.band === b).length, control: rows.filter((r) => r.o.label === 'CONTROL' && r.band === b).length }])),
@@ -395,8 +439,8 @@ export function findings(report, exp) {
   const F = [];
   const K = Object.fromEntries(report.kpis.map((k) => [k.id, k]));
   const thr = exp.decisionThreshold ?? 70;
-  const a = K.accuracy.metrics;
-  F.push({ kind: K.accuracy.status, title: `Balanced accuracy ${pct(a.balancedAccuracy)} at the ${thr} threshold`, text: `${a.tp} of ${a.tp + a.fn} failure orders score below ${thr} (recall ${pct(a.recall)}); ${a.tn} of ${a.tn + a.fp} controls score ${thr} or more (specificity ${pct(a.specificity)}). The best single threshold would be ${a.bestThreshold} (balanced accuracy ${pct(a.bestBalancedAccuracy)}), so ${Math.abs(a.bestThreshold - thr) <= 2 ? 'moving the threshold would not help much: the errors are in ranking, not calibration' : 'part of the error is calibration: scores sit on the wrong side of the threshold'}.` });
+  const a = K.accuracy?.metrics || {};
+  if (K.accuracy && K.accuracy.value != null) F.push({ kind: K.accuracy.status, title: `Balanced accuracy ${pct(a.balancedAccuracy)} at the ${thr} threshold`, text: `${a.tp} of ${a.tp + a.fn} failure orders score below ${thr} (recall ${pct(a.recall)}); ${a.tn} of ${a.tn + a.fp} controls score ${thr} or more (specificity ${pct(a.specificity)}). The best single threshold would be ${a.bestThreshold} (balanced accuracy ${pct(a.bestBalancedAccuracy)}), so ${Math.abs(a.bestThreshold - thr) <= 2 ? 'moving the threshold would not help much: the errors are in ranking, not calibration' : 'part of the error is calibration: scores sit on the wrong side of the threshold'}.` });
 
   const missed = report.scenarios.filter((s) => s.label === 'FAILURE' && s.correct < 0.5).sort((x, y) => y.mean - x.mean);
   if (missed.length) F.push({ kind: 'fail', title: `${missed.length} failure scenarios mostly score ${thr} or above`, text: missed.slice(0, 12).map((s) => `${s.scenarioId} ${s.name} (mean ${s.mean})`).join('; ') + (missed.length > 12 ? `; and ${missed.length - 12} more` : '') + '.' });
@@ -404,31 +448,35 @@ export function findings(report, exp) {
   if (harsh.length) F.push({ kind: 'warn', title: `${harsh.length} control scenarios score below ${thr}`, text: harsh.map((s) => `${s.scenarioId} ${s.name} (mean ${s.mean})`).join('; ') + '. These are disruptions the airline handled correctly; the score penalises the disruption itself more than it credits the recovery.' });
 
   const det = K.detection;
-  if (det.byScenario) {
+  if (det?.byScenario) {
     const gaps = det.byScenario.filter((s) => !s.modelled);
     if (gaps.length) F.push({ kind: 'fail', title: `${gaps.length} of ${det.byScenario.length} failure scenarios have no event type the extractor can emit`, text: `Add extractor rules (and event types) for: ${gaps.map((s) => `${s.key} ${s.gap || s.name}`).join('; ')}. Until then the scorer can only see the disruption around these faults, not the fault itself.` });
     const weak = det.byScenario.filter((s) => s.modelled && s.rate < 0.5);
     if (weak.length) F.push({ kind: 'warn', title: `${weak.length} modelled scenarios are rarely detected`, text: weak.map((s) => `${s.key} ${s.name}: ${pct(s.rate)} (expects ${s.signals.join(' or ')})`).join('; ') + '.' });
   }
   const d = K.drift;
-  if (d.metrics?.pairedOrders) {
+  if (d?.metrics?.pairedOrders) {
     const acc = d.metrics.currentBalancedAccuracy - d.metrics.baselineBalancedAccuracy;
-    F.push({ kind: d.status, title: `Drift vs baseline: mean ${d.metrics.meanDelta > 0 ? '+' : ''}${d.metrics.meanDelta} pts, ${pct(d.metrics.bandChangeRate)} of orders changed band`, text: `PSI ${d.metrics.psi} (${d.metrics.psi < 0.1 ? 'stable' : d.metrics.psi < 0.25 ? 'moderate shift' : 'major shift'}). Balanced accuracy went from ${pct(d.metrics.baselineBalancedAccuracy)} to ${pct(d.metrics.currentBalancedAccuracy)}, so the change ${acc > 0.005 ? 'improved' : acc < -0.005 ? 'hurt' : 'did not change'} accuracy. Largest category shift: ${d.byCategory?.[0]?.key} (${d.byCategory?.[0]?.meanDelta}).` });
+    F.push({ kind: d.status, title: `Drift vs baseline: mean ${d.metrics.meanDelta > 0 ? '+' : ''}${d.metrics.meanDelta} pts, ${pct(d.metrics.bandChangeRate)} of orders changed band`, text: `PSI ${d.metrics.psi} (${d.metrics.psi < 0.1 ? 'stable' : d.metrics.psi < 0.25 ? 'moderate shift' : 'major shift'}). ${Number.isFinite(acc) ? `Balanced accuracy went from ${pct(d.metrics.baselineBalancedAccuracy)} to ${pct(d.metrics.currentBalancedAccuracy)}, so the change ${acc > 0.005 ? 'improved' : acc < -0.005 ? 'hurt' : 'did not change'} accuracy.` : ''} Largest category shift: ${d.byCategory?.[0]?.key} (${d.byCategory?.[0]?.meanDelta}).` });
   }
   const r = K.repeatability;
-  if (r.metrics?.ordersWithRepeats) {
+  if (r?.metrics?.ordersWithRepeats) {
     const det0 = r.metrics.identicalRate === 1;
     F.push({ kind: r.status, title: det0 ? 'Scores are identical on every repeat' : `Repeat scores vary by ${r.metrics.meanSd} pts on average`, text: det0 ? `${r.metrics.ordersWithRepeats} orders were each scored ${r.metrics.trialsPerOrder} times with the same result.${String(report.meta.engine).startsWith('offline') ? ' The offline engine is deterministic, so this is expected; run the Claude engine with --trials 3 to measure model repeatability.' : ''}` : `${pct(r.metrics.bandFlipRate)} of orders changed band and ${pct(r.metrics.verdictFlipRate)} changed verdict between repeats. Repeatability coefficient ${r.metrics.repeatabilityCoefficient} pts (95% of repeat differences fall within it).` });
   }
   const c = K.consistency;
-  if (c.byScenario) {
+  if (c?.byScenario) {
     const wide = c.byScenario.filter((s) => s.sd > (exp.thresholds?.consistency?.warn ?? 8));
     if (wide.length) F.push({ kind: 'warn', title: `${wide.length} scenarios score inconsistently across their orders`, text: wide.map((s) => `${s.key} (SD ${s.sd}, ${s.min}-${s.max})`).join('; ') + '. The same fault scores differently depending on surrounding events; check which events drive the spread.' });
   }
   const g = K.grounding;
-  if (g.metrics.unresolvedPaths) F.push({ kind: g.status, title: `${g.metrics.unresolvedPaths} cited evidence paths do not resolve`, text: String(report.meta.engine).startsWith('offline') ? 'The extractor cites evidence paths that are not on the order: a bug in js/extractor.js.' : 'The app drops these before showing the score, but they show the model citing evidence that is not on the order.' });
+  if (g?.metrics.unresolvedPaths) F.push({ kind: g.status, title: `${g.metrics.unresolvedPaths} cited evidence paths do not resolve`, text: String(report.meta.engine).startsWith('offline') ? 'The extractor cites evidence paths that are not on the order: a bug in js/extractor.js.' : 'The app drops these before showing the score, but they show the model citing evidence that is not on the order.' });
   const ro = K.robustness;
-  if (ro.metrics?.meanAbsDelta > 0) F.push({ kind: ro.status, title: `Irrelevant edits move scores by ${ro.metrics.meanAbsDelta} pts on average`, text: `Worst: ${ro.metrics.worstPerturbation}.${ro.metrics.noiseFloor != null ? ` Expected from run-to-run noise alone: about ${ro.metrics.noiseFloor} pts.` : ''}` });
+  if (ro?.metrics?.meanAbsDelta > 0) F.push({ kind: ro.status, title: `Irrelevant edits move scores by ${ro.metrics.meanAbsDelta} pts on average`, text: `Worst: ${ro.metrics.worstPerturbation}.${ro.metrics.noiseFloor != null ? ` Expected from run-to-run noise alone: about ${ro.metrics.noiseFloor} pts.` : ''}` });
+  for (const ck of report.kpis.filter((k) => k.custom && k.value != null)) {
+    const w = ck.worst?.[0];
+    F.push({ kind: ck.status, title: `${ck.name}: mean ${ck.display} (${pct(ck.metrics.ordersPassing)} of orders at ${ck.metrics.orderPassLine}+)`, text: w ? `Lowest: ${w.orderId} scored ${w.score} — ${w.reason}` : '' });
+  }
   return F;
 }
 
