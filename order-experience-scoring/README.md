@@ -164,6 +164,14 @@ order, event, reviewer). You can retire, delete, export and import items. Commit
 `memory/seed-memory.json` and every user loads it on first visit. That way learned behaviour is
 reviewed in pull requests like code.
 
+**Mock memory for demos:** `memory/mock-memory.json` holds 9 memory items and 13 feedback
+entries, made by running reviewer feedback on the five sample orders through the gate. It covers
+accepted rules and exemplars, rejections (vague, ungrounded `AX999`, duplicate), a
+contradiction a reviewer approved (which retired `MEM-0105`), and one contradiction still
+waiting for review. To load it: **Memory → Import memory JSON**, then **Re-score all orders
+with current memory**. Its ids start at `MEM-0101`, so they don't clash with your own memory.
+Offline scores move from 51/70/83/86/88 to 43/67/85/88/92.
+
 ---
 
 ## Files
@@ -181,6 +189,7 @@ js/trace.js                  traceability Q&A
 js/chart.js                  score waterfall (SVG)
 samples/                     synthetic order histories
 memory/seed-memory.json      versioned memory shipped with the app
+memory/mock-memory.json      demo memory + feedback log to import from the Memory tab
 cli/score.mjs, cli/serve.mjs command-line scoring, local server
 tests/                       node:test suite (model APIs mocked)
 ```

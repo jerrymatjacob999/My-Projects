@@ -1,0 +1,818 @@
+{
+  "description": "Mock memory for the Order Experience Scoring POC: rules and exemplars produced by running reviewer feedback on the five sample orders through the eval gate. Import from the Memory tab.",
+  "exportedAt": "2026-12-15T09:00:00.000Z",
+  "memory": [
+    {
+      "id": "MEM-0101",
+      "status": "active",
+      "createdAt": "2026-11-23T21:00:00.000Z",
+      "kind": "rule",
+      "eventType": "CUSTOMER_CONTACT",
+      "adjustment": -2,
+      "text": "Repeat calls (call 2 or later) during a disruption should cost a further 2 points: the customer had to chase us again for status.",
+      "condition": {
+        "fact": "callIndex",
+        "gte": 2
+      },
+      "source": {
+        "feedbackId": "FB-MXOCIO1VFMUT",
+        "orderId": "SYN_ORD_4102",
+        "eventId": "v6-e6",
+        "reviewer": "Asha (CX Ops)"
+      }
+    },
+    {
+      "id": "MEM-0102",
+      "status": "active",
+      "createdAt": "2026-11-24T16:00:00.000Z",
+      "kind": "rule",
+      "eventType": "MISSED_CONNECTION",
+      "adjustment": -4,
+      "text": "A missed connection should be penalised by another 4 points: the passengers are stranded mid-journey at the hub.",
+      "source": {
+        "feedbackId": "FB-MXOCIO22O2LU",
+        "orderId": "SYN_ORD_4102",
+        "eventId": "v3-e3",
+        "reviewer": "Daniel (Disruption Mgmt)"
+      }
+    },
+    {
+      "id": "MEM-0103",
+      "status": "active",
+      "createdAt": "2026-11-25T18:00:00.000Z",
+      "kind": "rule",
+      "eventType": "FLIGHT_DELAY",
+      "adjustment": -3,
+      "text": "Delays longer than 5 hours should cost an extra 3 points, because passengers lose most of the day.",
+      "condition": {
+        "fact": "delayMinutes",
+        "gte": 300
+      },
+      "source": {
+        "feedbackId": "FB-MXOCIO24DNBL",
+        "orderId": "SYN_ORD_9247",
+        "eventId": "v2-e2",
+        "reviewer": "Asha (CX Ops)"
+      }
+    },
+    {
+      "id": "MEM-0104",
+      "status": "active",
+      "createdAt": "2026-11-27T03:00:00.000Z",
+      "kind": "rule",
+      "eventType": "GOODWILL_VOUCHER",
+      "adjustment": 2,
+      "text": "Goodwill vouchers worth 150 USD each should be worth another 2 points: a 12-month expiry makes them genuinely usable.",
+      "source": {
+        "feedbackId": "FB-MXOCIO26FFB2",
+        "orderId": "SYN_ORD_9247",
+        "eventId": "v3-e3",
+        "reviewer": "Meera (Loyalty)"
+      }
+    },
+    {
+      "id": "MEM-0105",
+      "status": "retired",
+      "createdAt": "2026-11-28T19:00:00.000Z",
+      "kind": "rule",
+      "eventType": "JOURNEY_COMPLETED",
+      "adjustment": 2,
+      "text": "A journey completed after a disruption should earn an extra 2 points, since the passengers still reached LHR and returned.",
+      "condition": {
+        "fact": "afterDisruption",
+        "equals": true
+      },
+      "source": {
+        "feedbackId": "FB-MXOCIO28F20J",
+        "orderId": "SYN_ORD_9247",
+        "eventId": "v4-e4",
+        "reviewer": "Daniel (Disruption Mgmt)"
+      },
+      "retiredBy": "FB-MXOCIO2OZIES",
+      "updatedAt": "2026-12-12T10:00:00.000Z"
+    },
+    {
+      "id": "MEM-0106",
+      "status": "active",
+      "createdAt": "2026-11-29T12:00:00.000Z",
+      "kind": "rule",
+      "eventType": "REFUND",
+      "adjustment": 2,
+      "text": "Refunds processed within the quoted timeline should add another 2 points: 6 days against a quoted 10 is a strong trust signal.",
+      "source": {
+        "feedbackId": "FB-MXOCIO2CZL6G",
+        "orderId": "SYN_ORD_8134",
+        "eventId": "v6-e6",
+        "reviewer": "Meera (Loyalty)"
+      }
+    },
+    {
+      "id": "MEM-0107",
+      "status": "active",
+      "createdAt": "2026-11-30T12:00:00.000Z",
+      "kind": "exemplar",
+      "eventType": "FEE_WAIVED",
+      "orderId": "SYN_ORD_1329",
+      "version": 4,
+      "eventId": "v4-e5",
+      "expectedImpact": 6,
+      "text": "For this order only, the v4 fee waiver of 150 USD should be +6: the agent applied it proactively before the customer asked.",
+      "source": {
+        "feedbackId": "FB-MXOCIO2D81AJ",
+        "orderId": "SYN_ORD_1329",
+        "eventId": "v4-e5",
+        "reviewer": "Asha (CX Ops)"
+      }
+    },
+    {
+      "id": "MEM-0108",
+      "status": "active",
+      "createdAt": "2026-12-01T19:00:00.000Z",
+      "kind": "exemplar",
+      "eventType": null,
+      "orderId": "SYN_ORD_1187",
+      "expectedOverall": 92,
+      "text": "SYN_ORD_1187 should score 92 overall: a flawless trip with all 4 ancillaries delivered, including the lounge.",
+      "source": {
+        "feedbackId": "FB-MXOCIO2FTFE1",
+        "orderId": "SYN_ORD_1187",
+        "eventId": null,
+        "reviewer": "Meera (Loyalty)"
+      }
+    },
+    {
+      "id": "MEM-0109",
+      "status": "active",
+      "createdAt": "2026-12-12T10:00:00.000Z",
+      "kind": "rule",
+      "eventType": "JOURNEY_COMPLETED",
+      "adjustment": -2,
+      "text": "A journey completed after a disruption should lose 2 points, not gain: getting there late is not an achievement.",
+      "condition": {
+        "fact": "afterDisruption",
+        "equals": true
+      },
+      "source": {
+        "feedbackId": "FB-MXOCIO2OZIES",
+        "orderId": "SYN_ORD_9247",
+        "eventId": "v4-e4",
+        "reviewer": "Ravi (Analyst)"
+      }
+    }
+  ],
+  "feedback": [
+    {
+      "id": "FB-MXOCIO2Q04WA",
+      "createdAt": "2026-12-07T15:00:00.000Z",
+      "orderId": "SYN_ORD_4102",
+      "eventId": "v8-e8",
+      "eventTitle": "Customer contacted the airline",
+      "text": "Repeat calls (call 2 or later) should earn 2 points back when the agent proactively called the customer.",
+      "reviewer": "Meera (Loyalty)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a more lenient change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v8-e8 (Customer contacted the airline); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every customer contacted the airline event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: +2 points on every CUSTOMER_CONTACT event where callIndex ≥ 2."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": false,
+          "ref": "MEM-0101",
+          "reason": "Pulls the opposite way from MEM-0101 (\"Repeat calls (call 2 or later) during a disruption should cost a further 2 points: the customer had to chase us again for status.\", -2)."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "CUSTOMER_CONTACT",
+        "adjustment": 2,
+        "text": "Repeat calls (call 2 or later) should earn 2 points back when the agent proactively called the customer.",
+        "condition": {
+          "fact": "callIndex",
+          "gte": 2
+        }
+      },
+      "decision": "NEEDS_REVIEW",
+      "note": "contradiction",
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": null
+    },
+    {
+      "id": "FB-MXOCIO2OZIES",
+      "createdAt": "2026-12-06T03:00:00.000Z",
+      "orderId": "SYN_ORD_9247",
+      "eventId": "v4-e4",
+      "eventTitle": "Journey completed",
+      "text": "A journey completed after a disruption should lose 2 points, not gain: getting there late is not an achievement.",
+      "reviewer": "Ravi (Analyst)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a stricter change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v4-e4 (Journey completed); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every journey completed event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: -2 points on every JOURNEY_COMPLETED event where afterDisruption = true."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": false,
+          "ref": "MEM-0105",
+          "reason": "Pulls the opposite way from MEM-0105 (\"A journey completed after a disruption should earn an extra 2 points, since the passengers still reached LHR and returned.\", +2)."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "JOURNEY_COMPLETED",
+        "adjustment": -2,
+        "text": "A journey completed after a disruption should lose 2 points, not gain: getting there late is not an achievement.",
+        "condition": {
+          "fact": "afterDisruption",
+          "equals": true
+        }
+      },
+      "decision": "ACCEPTED",
+      "note": "approved by reviewer; retired MEM-0105 (2026-12-12)",
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0109"
+    },
+    {
+      "id": "FB-MXOCIO2MB4D6",
+      "createdAt": "2026-12-04T22:00:00.000Z",
+      "orderId": "SYN_ORD_4102",
+      "eventId": "v8-e8",
+      "eventTitle": "Customer contacted the airline",
+      "text": "Repeat calls (call 2 or later) in a disruption should cost a further 2 points; the customer had to call multiple times.",
+      "reviewer": "Daniel (Disruption Mgmt)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a stricter change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v8-e8 (Customer contacted the airline); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every customer contacted the airline event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: -2 points on every CUSTOMER_CONTACT event where callIndex ≥ 2."
+        },
+        "duplicate": {
+          "pass": false,
+          "ref": "MEM-0101",
+          "reason": "Same as MEM-0101 (\"Repeat calls (call 2 or later) during a disruption should cost a further 2 points: the customer had to chase us again for status.\", -2)."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "CUSTOMER_CONTACT",
+        "adjustment": -2,
+        "text": "Repeat calls (call 2 or later) in a disruption should cost a further 2 points; the customer had to call multiple times.",
+        "condition": {
+          "fact": "callIndex",
+          "gte": 2
+        }
+      },
+      "decision": "REJECTED",
+      "note": "duplicate",
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": null
+    },
+    {
+      "id": "FB-MXOCIO2KA23D",
+      "createdAt": "2026-12-04T00:00:00.000Z",
+      "orderId": "SYN_ORD_4102",
+      "eventId": "v3-e3",
+      "eventTitle": "Missed connection",
+      "text": "The AX999 cancellation at v7 should cost another 10 points.",
+      "reviewer": "Ravi (Analyst)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a stricter change of 10 points."
+        },
+        "grounded": {
+          "pass": false,
+          "reason": "These references do not exist on the order: flight AX999."
+        },
+        "generalizable": {
+          "pass": false,
+          "reason": "One-off: it refers to a specific code. Stored as an exemplar for this order only."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes an exemplar: v3-e3 should score -24."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "exemplar",
+        "eventType": "MISSED_CONNECTION",
+        "orderId": "SYN_ORD_4102",
+        "version": 3,
+        "eventId": "v3-e3",
+        "expectedImpact": -24,
+        "text": "The AX999 cancellation at v7 should cost another 10 points."
+      },
+      "decision": "REJECTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": null
+    },
+    {
+      "id": "FB-MXOCIO2HKEOE",
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "orderId": "SYN_ORD_4102",
+      "eventId": null,
+      "eventTitle": "Overall score",
+      "text": "The score feels a bit off.",
+      "reviewer": "Ravi (Analyst)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": false,
+          "reason": "There is no direction or amount. Say whether the impact should be higher or lower, and by how much."
+        },
+        "grounded": {
+          "pass": false,
+          "reason": "Not tied to any event or field on this order. Pick an event, or name one that occurred."
+        },
+        "generalizable": {
+          "pass": false,
+          "reason": "Not phrased as a general rule (\"whenever…\", \"should always…\"). Treated as an exemplar for this order."
+        },
+        "actionable": {
+          "pass": false,
+          "reason": "Cannot be turned into a rule or exemplar. Pick an event and give a direction or a target impact."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": null,
+      "decision": "REJECTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": null
+    },
+    {
+      "id": "FB-MXOCIO2FTFE1",
+      "createdAt": "2026-12-01T19:00:00.000Z",
+      "orderId": "SYN_ORD_1187",
+      "eventId": null,
+      "eventTitle": "Overall score",
+      "text": "SYN_ORD_1187 should score 92 overall: a flawless trip with all 4 ancillaries delivered, including the lounge.",
+      "reviewer": "Meera (Loyalty)",
+      "suggestedImpact": null,
+      "suggestedOverall": 92,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a concrete change (target score 92)."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to the overall score; every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every ancillary purchased after booking event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes an exemplar: expected overall score 92 for SYN_ORD_1187."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "exemplar",
+        "eventType": null,
+        "orderId": "SYN_ORD_1187",
+        "expectedOverall": 92,
+        "text": "SYN_ORD_1187 should score 92 overall: a flawless trip with all 4 ancillaries delivered, including the lounge."
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0108"
+    },
+    {
+      "id": "FB-MXOCIO2D81AJ",
+      "createdAt": "2026-11-30T12:00:00.000Z",
+      "orderId": "SYN_ORD_1329",
+      "eventId": "v4-e5",
+      "eventTitle": "Fee waived",
+      "text": "For this order only, the v4 fee waiver of 150 USD should be +6: the agent applied it proactively before the customer asked.",
+      "reviewer": "Asha (CX Ops)",
+      "suggestedImpact": 6,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a concrete change of 150 points (target impact 6)."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v4-e5 (Fee waived); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": false,
+          "reason": "One-off: it refers to this specific order. Stored as an exemplar for this order only."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes an exemplar: v4-e5 should score +6."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "exemplar",
+        "eventType": "FEE_WAIVED",
+        "orderId": "SYN_ORD_1329",
+        "version": 4,
+        "eventId": "v4-e5",
+        "expectedImpact": 6,
+        "text": "For this order only, the v4 fee waiver of 150 USD should be +6: the agent applied it proactively before the customer asked."
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0107"
+    },
+    {
+      "id": "FB-MXOCIO2CZL6G",
+      "createdAt": "2026-11-29T12:00:00.000Z",
+      "orderId": "SYN_ORD_8134",
+      "eventId": "v6-e6",
+      "eventTitle": "Refund processed",
+      "text": "Refunds processed within the quoted timeline should add another 2 points: 6 days against a quoted 10 is a strong trust signal.",
+      "reviewer": "Meera (Loyalty)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a more lenient change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v6-e6 (Refund processed); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every refund processed event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: +2 points on every REFUND event."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "REFUND",
+        "adjustment": 2,
+        "text": "Refunds processed within the quoted timeline should add another 2 points: 6 days against a quoted 10 is a strong trust signal."
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0106"
+    },
+    {
+      "id": "FB-MXOCIO28F20J",
+      "createdAt": "2026-11-28T19:00:00.000Z",
+      "orderId": "SYN_ORD_9247",
+      "eventId": "v4-e4",
+      "eventTitle": "Journey completed",
+      "text": "A journey completed after a disruption should earn an extra 2 points, since the passengers still reached LHR and returned.",
+      "reviewer": "Daniel (Disruption Mgmt)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a more lenient change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v4-e4 (Journey completed); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every journey completed event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: +2 points on every JOURNEY_COMPLETED event where afterDisruption = true."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "JOURNEY_COMPLETED",
+        "adjustment": 2,
+        "text": "A journey completed after a disruption should earn an extra 2 points, since the passengers still reached LHR and returned.",
+        "condition": {
+          "fact": "afterDisruption",
+          "equals": true
+        }
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0105"
+    },
+    {
+      "id": "FB-MXOCIO26FFB2",
+      "createdAt": "2026-11-27T03:00:00.000Z",
+      "orderId": "SYN_ORD_9247",
+      "eventId": "v3-e3",
+      "eventTitle": "Goodwill voucher issued",
+      "text": "Goodwill vouchers worth 150 USD each should be worth another 2 points: a 12-month expiry makes them genuinely usable.",
+      "reviewer": "Meera (Loyalty)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a more lenient change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v3-e3 (Goodwill voucher issued); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every goodwill voucher issued event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: +2 points on every GOODWILL_VOUCHER event."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "GOODWILL_VOUCHER",
+        "adjustment": 2,
+        "text": "Goodwill vouchers worth 150 USD each should be worth another 2 points: a 12-month expiry makes them genuinely usable."
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0104"
+    },
+    {
+      "id": "FB-MXOCIO24DNBL",
+      "createdAt": "2026-11-25T18:00:00.000Z",
+      "orderId": "SYN_ORD_9247",
+      "eventId": "v2-e2",
+      "eventTitle": "Flight delay",
+      "text": "Delays longer than 5 hours should cost an extra 3 points, because passengers lose most of the day.",
+      "reviewer": "Asha (CX Ops)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a stricter change of 3 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v2-e2 (Flight delay); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every flight delay event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: -3 points on every FLIGHT_DELAY event where delayMinutes ≥ 300."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "FLIGHT_DELAY",
+        "adjustment": -3,
+        "text": "Delays longer than 5 hours should cost an extra 3 points, because passengers lose most of the day.",
+        "condition": {
+          "fact": "delayMinutes",
+          "gte": 300
+        }
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0103"
+    },
+    {
+      "id": "FB-MXOCIO22O2LU",
+      "createdAt": "2026-11-24T16:00:00.000Z",
+      "orderId": "SYN_ORD_4102",
+      "eventId": "v3-e3",
+      "eventTitle": "Missed connection",
+      "text": "A missed connection should be penalised by another 4 points: the passengers are stranded mid-journey at the hub.",
+      "reviewer": "Daniel (Disruption Mgmt)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a stricter change of 4 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v3-e3 (Missed connection); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every missed connection event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: -4 points on every MISSED_CONNECTION event."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "MISSED_CONNECTION",
+        "adjustment": -4,
+        "text": "A missed connection should be penalised by another 4 points: the passengers are stranded mid-journey at the hub."
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0102"
+    },
+    {
+      "id": "FB-MXOCIO1VFMUT",
+      "createdAt": "2026-11-23T21:00:00.000Z",
+      "orderId": "SYN_ORD_4102",
+      "eventId": "v6-e6",
+      "eventTitle": "Customer contacted the airline",
+      "text": "Repeat calls (call 2 or later) during a disruption should cost a further 2 points: the customer had to chase us again for status.",
+      "reviewer": "Asha (CX Ops)",
+      "suggestedImpact": null,
+      "suggestedOverall": null,
+      "checks": {
+        "specific": {
+          "pass": true,
+          "reason": "States a stricter change of 2 points."
+        },
+        "grounded": {
+          "pass": true,
+          "reason": "Anchored to event v6-e6 (Customer contacted the airline); every reference resolves against the order."
+        },
+        "generalizable": {
+          "pass": true,
+          "reason": "Reads as a pattern for every customer contacted the airline event, not just this order."
+        },
+        "actionable": {
+          "pass": true,
+          "reason": "Becomes a rule: -2 points on every CUSTOMER_CONTACT event where callIndex ≥ 2."
+        },
+        "duplicate": {
+          "pass": true,
+          "reason": "No existing memory says the same thing."
+        },
+        "contradiction": {
+          "pass": true,
+          "reason": "No conflict with existing memory."
+        }
+      },
+      "proposal": {
+        "kind": "rule",
+        "eventType": "CUSTOMER_CONTACT",
+        "adjustment": -2,
+        "text": "Repeat calls (call 2 or later) during a disruption should cost a further 2 points: the customer had to chase us again for status.",
+        "condition": {
+          "fact": "callIndex",
+          "gte": 2
+        }
+      },
+      "decision": "ACCEPTED",
+      "note": null,
+      "judge": "deterministic",
+      "judgeError": null,
+      "memoryId": "MEM-0101"
+    }
+  ]
+}

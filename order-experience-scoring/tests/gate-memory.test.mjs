@@ -110,3 +110,18 @@ test('memory export / import round-trip', async () => {
   assert.equal(s2.activeMemory()[0].eventType, 'CUSTOMER_CONTACT');
   assert.equal(s2.nextId(), 'MEM-0002');
 });
+
+test('direction: "cost an extra" is harsher; "earn/worth another" is more credit', () => {
+  assert.equal(detectDirection('Delays longer than 5 hours should cost an extra 3 points'), -1);
+  assert.equal(detectDirection('Repeat calls should cost a further 2 points'), -1);
+  assert.equal(detectDirection('Refunds on time should earn 2 more points of credit'), 1);
+  assert.equal(detectDirection('Vouchers should be worth another 2 points'), 1);
+  assert.equal(detectDirection('Completion should earn an extra 2 points'), 1);
+  assert.equal(detectDirection('Calls should earn 2 points back when the agent called first'), 1);
+  assert.equal(detectDirection('A late journey should lose 2 points, not gain'), -1);
+});
+
+test('journey-completion feedback about disruptions keeps that condition', () => {
+  assert.deepEqual(inferCondition('A journey completed after a disruption should lose 2 points', 'JOURNEY_COMPLETED'), { fact: 'afterDisruption', equals: true });
+  assert.equal(inferCondition('Completed journeys should earn 2 more points', 'JOURNEY_COMPLETED'), null);
+});

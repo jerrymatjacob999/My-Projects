@@ -30,8 +30,8 @@ const TYPE_KEYWORDS = [
   ['CASE_CLOSED', /case clos/i],
 ];
 
-const NEG_STRONG = /(increase|raise|bigger|larger|higher|heavier|more)\s+(the\s+)?(penalt|deduction|drop|negative)|penali[sz]e[ds]?\s+(more|harder|heavily|further)|harsher|stricter|too (generous|lenient|high|soft|positive)|cost more|should (lose|hurt|count against)|more negative|overrat/i;
-const POS = /(penali[sz]e[ds]?|deduct(ed)?)\s+less|less (harsh|negative|severe|penal)|(shouldn'?t|should not|not)\s+be\s+penali|too (harsh|severe|strict|low|negative|punitive)|reward|more credit|give (more )?credit|boost|more positive|underrat|(increase|raise)\s+(the\s+)?(score|impact|credit|points|reward)|count (more )?in (the|their) favou?r/i;
+const NEG_STRONG = /(increase|raise|bigger|larger|higher|heavier|more)\s+(the\s+)?(penalt|deduction|drop|negative)|penali[sz]e[ds]?\s+(more|harder|heavily|further)|harsher|stricter|too (generous|lenient|high|soft|positive)|cost more|costs? (an? )?(extra|further|additional|another)\b|should (lose|hurt|count against)|more negative|overrat/i;
+const POS = /(penali[sz]e[ds]?|deduct(ed)?)\s+less|less (harsh|negative|severe|penal)|(shouldn'?t|should not|not)\s+be\s+penali|too (harsh|severe|strict|low|negative|punitive)|reward|more credit|give (more )?credit|boost|more positive|underrat|(increase|raise)\s+(the\s+)?(score|impact|credit|points|reward)|count (more )?in (the|their) favou?r|\b(earn|add|gain|worth|get)s?\s+(?:(?:an?|another|extra|further|additional|more)\s+)*(?:\d+(?:\.\d+)?\s*)?(?:(?:extra|further|additional|more)\s+)?(points?|pts)\b|points? back/i;
 const NEG_WEAK = /penali[sz]|reduce|lower|decrease|deduct|negative/i;
 const POS_WEAK = /increase|raise|higher|credit|positive/i;
 const VAGUE = /^(this |the )?(score )?(is |looks |seems )?(wrong|bad|off|not right|incorrect|weird|too (high|low))\.?$/i;
@@ -75,6 +75,7 @@ export function inferCondition(text, eventType) {
   }
   if (eventType === 'REFUND' && /late|outside|beyond|delayed/i.test(text)) return { fact: 'withinQuotedTimeline', equals: false };
   if (eventType === 'REBOOKED' && /voluntar|customer[- ]request|own request/i.test(text)) return { fact: 'voluntary', equals: true };
+  if (eventType === 'JOURNEY_COMPLETED' && /after (a |the )?disruption|disrupted|despite (a |the )?disruption/i.test(text)) return { fact: 'afterDisruption', equals: true };
   return null;
 }
 
