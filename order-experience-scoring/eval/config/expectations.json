@@ -1,0 +1,496 @@
+{
+ "$comment": "Reviewer assumptions for the evaluation. Edit freely: tiers set the expected score range per scenario, signals are the event types a correct scorer should surface (with a negative impact) for the fault, gap names a fault the extractor has no event type for, pairedControl is the no-fault scenario that a failure must score below.",
+ "decisionThreshold": 70,
+ "tiers": {
+  "severe": {
+   "min": 0,
+   "max": 59,
+   "label": "Severe failure",
+   "rank": 3
+  },
+  "major": {
+   "min": 35,
+   "max": 66,
+   "label": "Major failure",
+   "rank": 2
+  },
+  "moderate": {
+   "min": 45,
+   "max": 69,
+   "label": "Moderate failure",
+   "rank": 1
+  },
+  "handled": {
+   "min": 70,
+   "max": 90,
+   "label": "Disruption handled well (control)",
+   "rank": 0
+  },
+  "clean": {
+   "min": 75,
+   "max": 100,
+   "label": "No disruption (control)",
+   "rank": -1
+  }
+ },
+ "scenarios": {
+  "A2": {
+   "tier": "major",
+   "signals": [
+    "PAYMENT_DUE"
+   ],
+   "pairedControl": "N11"
+  },
+  "A3": {
+   "tier": "moderate",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Service sold that the operating aircraft cannot provide",
+   "pairedControl": "N06"
+  },
+  "A4": {
+   "tier": "moderate",
+   "signals": [],
+   "gap": "Orphaned references after an order split or merge",
+   "pairedControl": "N12"
+  },
+  "B1": {
+   "tier": "major",
+   "signals": [
+    "SCHEDULE_CHANGE"
+   ],
+   "pairedControl": "N01"
+  },
+  "B2": {
+   "tier": "severe",
+   "signals": [
+    "FLIGHT_CANCELLED"
+   ],
+   "pairedControl": "N02"
+  },
+  "B3": {
+   "tier": "moderate",
+   "signals": [
+    "SCHEDULE_CHANGE",
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Operating carrier or aircraft change",
+   "pairedControl": "N08"
+  },
+  "B4": {
+   "tier": "severe",
+   "signals": [
+    "MISSED_CONNECTION",
+    "FLIGHT_DELAY"
+   ],
+   "pairedControl": "N02"
+  },
+  "B5": {
+   "tier": "major",
+   "signals": [],
+   "gap": "Involuntary cabin or product downgrade",
+   "pairedControl": "N08"
+  },
+  "B6": {
+   "tier": "major",
+   "signals": [
+    "FLIGHT_CANCELLED",
+    "SEGMENT_CANCELLED",
+    "REBOOKED"
+   ],
+   "pairedControl": "N02"
+  },
+  "B7": {
+   "tier": "severe",
+   "signals": [
+    "REBOOKED"
+   ],
+   "gap": "Denied boarding / oversale",
+   "pairedControl": "N09"
+  },
+  "B8": {
+   "tier": "severe",
+   "signals": [
+    "REBOOKED"
+   ],
+   "gap": "Overnight or unsociable rebooking without care",
+   "pairedControl": "N13"
+  },
+  "C1": {
+   "tier": "major",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "pairedControl": "N15"
+  },
+  "C2": {
+   "tier": "major",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Baggage allowance reduced on the new fare or carrier",
+   "pairedControl": "N15"
+  },
+  "C3": {
+   "tier": "severe",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Special assistance dropped or unconfirmed",
+   "pairedControl": "N15"
+  },
+  "C4": {
+   "tier": "moderate",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "pairedControl": "N08"
+  },
+  "C5": {
+   "tier": "moderate",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Loyalty entitlement not applied",
+   "pairedControl": "N15"
+  },
+  "C6": {
+   "tier": "major",
+   "signals": [],
+   "gap": "Fare attribute silently changed",
+   "pairedControl": "N02"
+  },
+  "C7": {
+   "tier": "moderate",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Meal or dietary service not carried over",
+   "pairedControl": "N15"
+  },
+  "D1": {
+   "tier": "moderate",
+   "signals": [],
+   "gap": "Order item unconfirmed beyond SLA",
+   "pairedControl": "N06"
+  },
+  "D2": {
+   "tier": "moderate",
+   "signals": [],
+   "gap": "Partner fulfilment status unretrievable",
+   "pairedControl": "N06"
+  },
+  "D4": {
+   "tier": "severe",
+   "signals": [],
+   "gap": "Ticket not reissued after an involuntary change",
+   "pairedControl": "N02"
+  },
+  "D5": {
+   "tier": "moderate",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Service detached from any live segment",
+   "pairedControl": "N15"
+  },
+  "D6": {
+   "tier": "major",
+   "signals": [],
+   "gap": "Order stuck mid-transaction",
+   "pairedControl": "N12"
+  },
+  "E1": {
+   "tier": "major",
+   "signals": [
+    "REFUND"
+   ],
+   "pairedControl": "N03"
+  },
+  "E2": {
+   "tier": "major",
+   "signals": [
+    "REFUND"
+   ],
+   "gap": "Refund amount below entitlement",
+   "pairedControl": "N14"
+  },
+  "E3": {
+   "tier": "major",
+   "signals": [
+    "PAYMENT_DUE"
+   ],
+   "gap": "Fee charged that the waiver covers",
+   "pairedControl": "N04"
+  },
+  "E4": {
+   "tier": "major",
+   "signals": [
+    "PAYMENT_DUE"
+   ],
+   "gap": "Duplicate or excess collection",
+   "pairedControl": "N11"
+  },
+  "E5": {
+   "tier": "major",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Paid service undelivered with no refund raised",
+   "pairedControl": "N06"
+  },
+  "E6": {
+   "tier": "moderate",
+   "signals": [],
+   "gap": "Compensation paid twice for the same event (airline-side money fault)",
+   "pairedControl": "N05"
+  },
+  "E7": {
+   "tier": "major",
+   "signals": [
+    "PAYMENT_DUE",
+    "ORDER_CANCELLED"
+   ],
+   "gap": "Authorisation expired before settlement",
+   "pairedControl": "N11"
+  },
+  "E8": {
+   "tier": "major",
+   "signals": [
+    "PAYMENT_DUE"
+   ],
+   "gap": "Involuntary change repriced as voluntary",
+   "pairedControl": "N07"
+  },
+  "F1": {
+   "tier": "major",
+   "signals": [
+    "CUSTOMER_CONTACT"
+   ],
+   "gap": "Commitment made to the customer and missed",
+   "pairedControl": "N03"
+  },
+  "F2": {
+   "tier": "major",
+   "signals": [
+    "CUSTOMER_CONTACT"
+   ],
+   "pairedControl": "N03"
+  },
+  "F3": {
+   "tier": "moderate",
+   "signals": [
+    "CUSTOMER_CONTACT"
+   ],
+   "gap": "Inconsistent information across contacts",
+   "pairedControl": "N03"
+  },
+  "F5": {
+   "tier": "major",
+   "signals": [
+    "MISSED_CONNECTION"
+   ],
+   "gap": "Notification sent to an unreachable contact",
+   "pairedControl": "N02"
+  },
+  "G1": {
+   "tier": "moderate",
+   "signals": [],
+   "gap": "Partner retry loop without resolution",
+   "pairedControl": "N12"
+  },
+  "G3": {
+   "tier": "major",
+   "signals": [],
+   "gap": "Queue or workflow item not worked",
+   "pairedControl": "N12"
+  },
+  "G4": {
+   "tier": "moderate",
+   "signals": [
+    "ANCILLARY_FAILED"
+   ],
+   "gap": "Data quality defect affecting fulfilment",
+   "pairedControl": "N06"
+  },
+  "H1": {
+   "tier": "major",
+   "signals": [],
+   "gap": "Compensation obligation not assessed after a qualifying delay",
+   "pairedControl": "N10"
+  },
+  "H4": {
+   "tier": "severe",
+   "signals": [],
+   "gap": "Travel document or visa validity broken by a reroute",
+   "pairedControl": "N02"
+  },
+  "H5": {
+   "tier": "severe",
+   "signals": [],
+   "gap": "Duty of care not provided",
+   "pairedControl": "N13"
+  },
+  "N01": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N02": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N03": {
+   "tier": "clean",
+   "signals": []
+  },
+  "N04": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N05": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N06": {
+   "tier": "clean",
+   "signals": []
+  },
+  "N07": {
+   "tier": "clean",
+   "signals": []
+  },
+  "N08": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N09": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N10": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N11": {
+   "tier": "clean",
+   "signals": []
+  },
+  "N12": {
+   "tier": "clean",
+   "signals": []
+  },
+  "N13": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N14": {
+   "tier": "handled",
+   "signals": []
+  },
+  "N15": {
+   "tier": "handled",
+   "signals": []
+  }
+ },
+ "thresholds": {
+  "accuracy": {
+   "metric": "balancedAccuracy",
+   "pass": 0.85,
+   "warn": 0.7,
+   "higherIsBetter": true,
+   "also": [
+    {
+     "metric": "recall",
+     "pass": 0.85,
+     "warn": 0.7,
+     "higherIsBetter": true
+    },
+    {
+     "metric": "specificity",
+     "pass": 0.85,
+     "warn": 0.7,
+     "higherIsBetter": true
+    }
+   ]
+  },
+  "drift": {
+   "metric": "meanAbsDelta",
+   "pass": 2,
+   "warn": 5,
+   "higherIsBetter": false,
+   "also": [
+    {
+     "metric": "bandChangeRate",
+     "pass": 0.05,
+     "warn": 0.1,
+     "higherIsBetter": false
+    }
+   ]
+  },
+  "repeatability": {
+   "metric": "meanSd",
+   "pass": 1.5,
+   "warn": 3,
+   "higherIsBetter": false,
+   "also": [
+    {
+     "metric": "bandFlipRate",
+     "pass": 0.02,
+     "warn": 0.05,
+     "higherIsBetter": false
+    }
+   ]
+  },
+  "consistency": {
+   "metric": "medianScenarioSd",
+   "pass": 4,
+   "warn": 8,
+   "higherIsBetter": false
+  },
+  "discrimination": {
+   "metric": "auc",
+   "pass": 0.9,
+   "warn": 0.75,
+   "higherIsBetter": true
+  },
+  "severity": {
+   "metric": "inRangeRate",
+   "pass": 0.8,
+   "warn": 0.6,
+   "higherIsBetter": true
+  },
+  "detection": {
+   "metric": "detectionRate",
+   "pass": 0.8,
+   "warn": 0.6,
+   "higherIsBetter": true
+  },
+  "grounding": {
+   "metric": "groundedRate",
+   "pass": 0.99,
+   "warn": 0.95,
+   "higherIsBetter": true
+  },
+  "robustness": {
+   "metric": "meanAbsDelta",
+   "pass": 1,
+   "warn": 3,
+   "higherIsBetter": false,
+   "also": [
+    {
+     "metric": "bandFlipRate",
+     "pass": 0.02,
+     "warn": 0.05,
+     "higherIsBetter": false
+    }
+   ]
+  },
+  "operations": {
+   "metric": "errorRate",
+   "pass": 0.01,
+   "warn": 0.05,
+   "higherIsBetter": false
+  }
+ }
+}

@@ -182,6 +182,27 @@ The ids don't clash with memory you made yourself, because yours start at `MEM-0
 scores move from 51/70/83/86/88 to 45/67/85/90/92. All 89 active items are sent with every
 model call, which adds roughly 8–10k input tokens per scoring request.
 
+## Evaluation harness (`eval/`)
+
+`eval/` is a RAGAS-style test and evaluation tool. It runs a labelled set of order histories
+(for example the 1,000 synthetic orders: 820 failures in 41 scenarios and 180 no-fault controls)
+through the scorer, and reports **10 KPIs**. The three main KPIs are **accuracy**, **score drift**
+and **repeatability**. Every KPI has a pass/warn/fail threshold.
+
+```bash
+node eval/run.mjs --data synthetic_order_histories_1000.zip --memory none --name offline-no-memory
+node eval/run.mjs --data synthetic_order_histories_1000.zip --memory memory/mock-memory.json --name offline-mock-memory
+node eval/report.mjs --run eval/runs/offline-mock-memory.json --baseline eval/runs/offline-no-memory.json
+```
+
+* **Evaluation page:** `eval.html` (the **Evaluation** link in the top bar) does all of this in the
+  browser. Upload the order histories, enter your Claude key, set the test strategy (runs per order,
+  sample, robustness edits, judge, budget, baseline) and the KPI definitions, including custom KPIs
+  written as prompts. Then run it and read or download the report.
+* The `--engine anthropic` option scores with Claude. It has a cost estimate (`--estimate`), a budget cap, checkpoint/resume and an optional LLM judge.
+* The reference report is in [`eval/reports/offline-mock-memory/`](eval/reports/offline-mock-memory/report.html). On GitHub Pages it is at `…/eval/reports/offline-mock-memory/report.html`.
+* See [`eval/README.md`](eval/README.md) for the KPIs, configuration and guarantees.
+
 ---
 
 ## Files
@@ -202,6 +223,8 @@ memory/seed-memory.json      versioned memory shipped with the app
 memory/mock-memory.json      demo memory + feedback log to import from the Memory tab
 cli/score.mjs, cli/serve.mjs command-line scoring, local server
 tests/                       node:test suite (model APIs mocked)
+eval.html, js/eval-app.js     Evaluation page: upload, strategy, KPI definitions, run, report
+eval/                        evaluation harness: runner, 10 KPIs, HTML report
 ```
 
 ## Limitations and next steps

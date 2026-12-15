@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Evaluation · Order Experience Scoring</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d3b4a'/><path d='M8 21l5-6 4 4 7-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/eval.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#ffffff22"/><path d="M8 21l5-6 4 4 7-9" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <h1>Order Experience Scoring</h1>
+        <p class="sub">Evaluation: upload labelled order histories, set the test strategy, get a KPI report</p>
+      </div>
+    </div>
+    <nav class="topnav">
+      <a href="index.html">Scoring</a>
+      <a href="eval.html" aria-current="page">Evaluation</a>
+    </nav>
+  </header>
+
+  <main class="ev">
+    <!-- 1 dataset -->
+    <section class="card step" id="stepData">
+      <div class="step-head"><span class="num">1</span><div><h2>Order histories</h2><p class="muted">Upload the dataset zip as delivered, a folder, or JSON files. Add an index CSV for labels: <code>file</code>, <code>label</code> (FAILURE / CONTROL), <code>scenarioId</code>, and optionally <code>scenarioName</code>, <code>category</code> and <code>createdUtc</code>. Files stay in this browser.</p></div></div>
+      <div class="upload-row">
+        <label class="btn primary">Upload zip<input id="zipInput" type="file" accept=".zip,application/zip" hidden /></label>
+        <label class="btn ghost">Upload JSON + CSV files<input id="filesInput" type="file" accept=".json,.csv,application/json,text/csv" multiple hidden /></label>
+        <label class="btn ghost">Upload a folder<input id="folderInput" type="file" webkitdirectory multiple hidden /></label>
+        <button class="btn ghost" id="samplesBtn" type="button">Try the 5 sample orders</button>
+      </div>
+      <div id="drop" class="ev-drop">…or drop a zip, JSON files and an index CSV here</div>
+      <div id="dataSummary"></div>
+      <div id="labelTable"></div>
+    </section>
+
+    <!-- 2 engine -->
+    <section class="card step" id="stepEngine">
+      <div class="step-head"><span class="num">2</span><div><h2>Scoring engine and Claude key</h2><p class="muted">The offline engine is free and deterministic. Claude scores live: your key is sent only to api.anthropic.com from this browser.</p></div></div>
+      <div class="grid3">
+        <label>Engine
+          <select id="engine"><option value="offline">Offline heuristic (free)</option><option value="anthropic">Claude (live, paid)</option></select>
+        </label>
+        <label>Model
+          <input id="model" list="models" autocomplete="off" />
+          <datalist id="models"><option value="claude-opus-5-5"></option><option value="claude-sonnet-5-5"></option><option value="claude-haiku-5-5"></option><option value="claude-fable-5-2"></option></datalist>
+        </label>
+        <label>Effort
+          <select id="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
+        </label>
+      </div>
+      <div class="grid3">
+        <label class="span2">Claude API key
+          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-… (also used by the LLM judge)" />
+        </label>
+        <div class="keyactions">
+          <label class="check"><input type="checkbox" id="rememberKey" /> Remember in this browser</label>
+          <button class="btn ghost small" id="testKey" type="button">Test key</button>
+        </div>
+      </div>
+      <p id="keyStatus" class="muted"></p>
+      <div class="grid3">
+        <label>Memory to score with
+          <select id="memory"><option value="none">None</option><option value="browser">This browser's memory (Scoring page)</option><option value="mock">Mock memory (100 items)</option><option value="upload">Upload a memory JSON…</option></select>
+          <input id="memoryFile" type="file" accept=".json" hidden />
+        </label>
+        <div class="span2 muted" id="memoryInfo"></div>
+      </div>
+      <details class="adv">
+        <summary>Scoring prompt (Claude engine)</summary>
+        <p class="muted">Edit the system prompt to test a prompt variant, then compare the run with a baseline run to measure drift.</p>
+        <textarea id="scoringPrompt" rows="12" spellcheck="false"></textarea>
+        <button class="link" id="resetScoringPrompt" type="button">Reset to the app's prompt</button>
+      </details>
+    </section>
+
+    <!-- 3 strategy -->
+    <section class="card step" id="stepStrategy">
+      <div class="step-head"><span class="num">3</span><div><h2>Test strategy</h2><p class="muted">How many times to score each order, which orders, and what else to check.</p></div></div>
+      <div class="grid4">
+        <label>Runs per order <span class="muted">(repeatability)</span><input id="trials" type="number" min="1" max="10" step="1" /></label>
+        <label>Orders to run
+          <select id="sampleMode"><option value="all">All orders</option><option value="n">Stratified sample of N</option><option value="per">N per scenario</option></select>
+        </label>
+        <label>N <input id="sampleN" type="number" min="1" step="1" /></label>
+        <label>Decision threshold <span class="muted">(score &lt; this = failure)</span><input id="threshold" type="number" min="1" max="100" step="1" /></label>
+      </div>
+      <fieldset class="checks"><legend>Robustness edits <span class="muted">(each re-scores every order once; the score should not move)</span></legend>
+        <label class="check"><input type="checkbox" name="perturb" value="rename" /> Change passenger names</label>
+        <label class="check"><input type="checkbox" name="perturb" value="shift" /> Shift all dates by 17 days</label>
+        <label class="check"><input type="checkbox" name="perturb" value="reid" /> Renumber order and tickets</label>
+      </fieldset>
+      <div class="grid4">
+        <label class="check tall"><input type="checkbox" id="judge" /> LLM judge (RAGAS-style)<span class="muted">Root cause, unsupported claims, severity and your custom KPIs; one Claude call per order.</span></label>
+        <label>Judge model <input id="judgeModel" list="models" autocomplete="off" /></label>
+        <label>Parallel calls <input id="concurrency" type="number" min="1" max="16" step="1" /></label>
+        <label>Budget cap (USD) <input id="budget" type="number" min="0" step="any" placeholder="no cap" /></label>
+      </div>
+      <div class="grid3">
+        <label>Baseline for drift
+          <select id="baseline"><option value="">None</option></select>
+          <input id="baselineFile" type="file" accept=".json" hidden />
+        </label>
+        <label>Run name <input id="runName" autocomplete="off" /></label>
+        <label>Seed <input id="seed" type="number" step="1" /></label>
+      </div>
+      <details class="adv">
+        <summary>Judge prompt</summary>
+        <textarea id="judgePrompt" rows="12" spellcheck="false"></textarea>
+        <button class="link" id="resetJudgePrompt" type="button">Reset to the default judge prompt</button>
+      </details>
+    </section>
+
+    <!-- 4 KPIs -->
+    <section class="card step" id="stepKpis">
+      <div class="step-head"><span class="num">4</span><div><h2>KPI definitions</h2><p class="muted">Turn KPIs on or off, rename them, edit what they test and their pass/warn levels. Thresholds can be changed after a run: the report recomputes without re-scoring.</p></div></div>
+      <div class="tablewrap"><table class="kpitable" id="kpiTable"></table></div>
+      <h3 class="sub">Custom KPIs defined by a prompt</h3>
+      <p class="muted">Describe what good looks like. The LLM judge scores every order from 0 to 1 against each prompt. Pass and warn apply to the mean score.</p>
+      <div id="customKpis"></div>
+      <div class="row-actions">
+        <button class="btn ghost small" id="addCustom" type="button">+ Add custom KPI</button>
+        <button class="btn ghost small" id="addExamples" type="button">Add example KPIs</button>
+      </div>
+      <details class="adv">
+        <summary>Scenario expectations (severity tiers, signals, matched controls)</summary>
+        <p class="muted">The expected score range for each scenario, the event types that reveal its fault, and the no-fault control it must score below. JSON, same format as <code>eval/config/expectations.json</code>.</p>
+        <textarea id="expectationsJson" rows="14" spellcheck="false"></textarea>
+        <div class="row-actions"><button class="link" id="resetExpectations" type="button">Reset to defaults</button><span id="expError" class="err"></span></div>
+      </details>
+      <div class="row-actions">
+        <button class="btn ghost small" id="exportStrategy" type="button">Export strategy</button>
+        <label class="btn ghost small">Import strategy<input id="importStrategy" type="file" accept=".json" hidden /></label>
+        <button class="link" id="resetStrategy" type="button">Reset everything to defaults</button>
+      </div>
+    </section>
+
+    <!-- 5 run -->
+    <section class="card step" id="stepRun">
+      <div class="step-head"><span class="num">5</span><div><h2>Run</h2></div></div>
+      <div id="plan" class="plan"></div>
+      <label class="check confirm" id="confirmWrap" hidden><input type="checkbox" id="confirmPaid" /> <span id="confirmText"></span></label>
+      <div class="row-actions">
+        <button class="btn primary" id="runBtn" type="button">Run evaluation</button>
+        <button class="btn danger" id="cancelBtn" type="button" hidden>Cancel</button>
+        <button class="btn ghost" id="resumeBtn" type="button" hidden>Resume</button>
+      </div>
+      <div id="progress" class="progress" hidden><div class="bar"><i id="bar"></i></div><div id="progressText" class="muted"></div></div>
+      <div id="runError" class="err"></div>
+    </section>
+
+    <!-- report -->
+    <section class="card step" id="stepReport" hidden>
+      <div class="step-head"><span class="num">✓</span><div><h2 id="reportTitle">Report</h2><p class="muted" id="reportSub"></p></div></div>
+      <div class="row-actions">
+        <button class="btn ghost small" id="dlReport" type="button">Download report (HTML)</button>
+        <button class="btn ghost small" id="dlRun" type="button">Download run (JSON)</button>
+        <button class="btn ghost small" id="dlKpis" type="button">Download KPIs (JSON)</button>
+        <button class="btn ghost small" id="openTab" type="button">Open in a new tab</button>
+        <button class="btn ghost small" id="recompute" type="button">Recompute with current KPI settings</button>
+      </div>
+      <iframe id="reportFrame" title="Evaluation report"></iframe>
+    </section>
+
+    <!-- history -->
+    <section class="card step" id="stepHistory">
+      <div class="step-head"><span class="num">≡</span><div><h2>Saved runs</h2><p class="muted">Kept in this browser (IndexedDB). Open one to see its report, use it as the drift baseline, or download it.</p></div></div>
+      <div id="history"></div>
+      <label class="btn ghost small">Import a run JSON<input id="importRun" type="file" accept=".json" hidden /></label>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="js/eval-app.js"></script>
+</body>
+</html>

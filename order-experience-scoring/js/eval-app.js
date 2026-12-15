@@ -1,0 +1,693 @@
+// Evaluation page: upload labelled order histories, set the test strategy and KPI definitions,
+// run the scorer (offline or Claude) in this browser and view the KPI report.
+// Everything runs client-side; the Claude key goes only to api.anthropic.com.
+
+import { zipDirectory, parseCsv, normaliseIndex, sampleRows, stripLeakage } from '../eval/lib/dataset-core.mjs';
+import { makeEngine, estimateRun, PRICING } from '../eval/lib/engines.mjs';
+import { runEval, runSpend } from '../eval/lib/runner.mjs';
+import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
+import { renderHtml } from '../eval/lib/report-html.mjs';
+import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
+import { extractTimeline } from './extractor.js';
+import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL } from './llm.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (x) => (x < 0.01 && x > 0 ? '<$0.01' : `$${x.toFixed(2)}`);
+const base = (p) => String(p).split('/').pop();
+const td = new TextDecoder();
+const DEFAULT_PROMPT = scoringSystemPrompt(80);
+const STRAT_KEY = 'oes.evalStrategy';
+const FRACTION = new Set(['balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate']);
+const UNITS = { meanAbsDelta: 'pts', meanSd: 'pts', medianScenarioSd: 'pts', auc: 'AUC', meanScore: '0–1' };
+const SECS_PER_CALL = { low: 8, medium: 15, high: 25, xhigh: 40, max: 60 };
+
+const S = {
+  defaults: null,       // eval/config/expectations.json
+  strategy: null,       // the editable test strategy (persisted, never holds the key)
+  dataset: null,        // { name, rows, load, hasIndex, notes[] }
+  memory: [], memoryLabel: 'none', uploadedMemory: null,
+  lastRun: null, lastReport: null, lastHtml: '',
+  baselineUpload: null, cancel: false, running: false,
+  tokenProbe: { key: '', tokens: null },
+};
+
+function toast(msg, ms = 3400) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// ------------------------------------------------------------------ strategy (persisted)
+
+function defaultStrategy() {
+  return {
+    engine: 'offline', model: 'claude-opus-5-5', effort: 'high', memory: 'none',
+    trials: 3, sampleMode: 'all', sampleN: 3, perturb: ['rename', 'shift', 'reid'],
+    judge: false, judgeModel: 'claude-opus-5-5', concurrency: 4, budget: '', baseline: '', runName: '', seed: 7,
+    scoringPrompt: null, judgePrompt: null,
+    expectations: JSON.parse(JSON.stringify(S.defaults)),
+  };
+}
+function loadStrategy() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STRAT_KEY) || 'null'); } catch { /* ignore */ }
+  const d = defaultStrategy();
+  if (!saved) return d;
+  const exp = { ...d.expectations, ...(saved.expectations || {}) };
+  exp.thresholds = { ...d.expectations.thresholds, ...(saved.expectations?.thresholds || {}) };
+  return { ...d, ...saved, expectations: exp };
+}
+function saveStrategy() { localStorage.setItem(STRAT_KEY, JSON.stringify(S.strategy)); }
+
+// ------------------------------------------------------------------ dataset loading
+
+async function inflateRaw(u8) {
+  const stream = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function indexRows(csvText, available) {
+  const rows = normaliseIndex(parseCsv(csvText));
+  const kept = rows.filter((r) => r.file && available.has(base(r.file)));
+  return { rows: kept, missing: rows.length - kept.length };
+}
+
+async function loadZip(file) {
+  const zip = zipDirectory(new Uint8Array(await file.arrayBuffer()), inflateRaw);
+  const byBase = new Map(zip.names.filter((n) => /\.json$/i.test(n)).map((n) => [base(n), n]));
+  const csvName = zip.names.find((n) => /order_index\.csv$/i.test(n)) || zip.names.find((n) => /\.csv$/i.test(n));
+  const load = async (row) => JSON.parse(td.decode(await zip.read(byBase.get(base(row.file)))));
+  const notes = [];
+  let rows, hasIndex = false;
+  if (csvName) {
+    const r = indexRows(td.decode(await zip.read(csvName)), new Set(byBase.keys()));
+    rows = r.rows; hasIndex = true;
+    if (r.missing) notes.push(`${r.missing} index rows have no matching JSON file in the zip and were skipped.`);
+  } else {
+    rows = [...byBase.keys()].filter((n) => n !== 'index.json').map((n) => ({ file: n, orderId: n.replace(/\.json$/i, ''), label: 'UNLABELED', scenarioId: '' }));
+    notes.push('No index CSV in the zip, so the orders are unlabelled.');
+  }
+  return { name: file.name, rows, load, hasIndex, notes };
+}
+
+async function loadFiles(files, name) {
+  const jsons = files.filter((f) => /\.json$/i.test(f.name));
+  const csvs = files.filter((f) => /\.csv$/i.test(f.name));
+  const zips = files.filter((f) => /\.zip$/i.test(f.name));
+  if (zips.length && !jsons.length) return loadZip(zips[0]);
+  const byBase = new Map(jsons.map((f) => [f.name, f]));
+  const load = async (row) => JSON.parse(await byBase.get(base(row.file)).text());
+  const notes = [];
+  const csv = csvs.find((f) => /order_index/i.test(f.name)) || csvs[0];
+  if (csv) {
+    const r = indexRows(await csv.text(), new Set(byBase.keys()));
+    if (r.missing) notes.push(`${r.missing} index rows have no matching JSON file and were skipped.`);
+    return { name: `${name} + ${csv.name}`, rows: r.rows, load, hasIndex: true, notes };
+  }
+  const rows = [];
+  for (const f of jsons) {
+    try {
+      const h = JSON.parse(await f.text());
+      if (!h?.changeGroup) { notes.push(`${f.name} is not an order history and was skipped.`); continue; }
+      rows.push({ file: f.name, orderId: h.orderId || f.name.replace(/\.json$/i, ''), label: 'UNLABELED', scenarioId: '' });
+    } catch { notes.push(`${f.name} is not valid JSON and was skipped.`); }
+  }
+  notes.push('No index CSV, so the orders are unlabelled. Label them below or add an index CSV for accuracy KPIs.');
+  return { name, rows, load, hasIndex: false, notes };
+}
+
+async function loadSamples() {
+  const idx = await (await fetch('samples/index.json')).json();
+  const cache = new Map();
+  for (const s of idx.samples) cache.set(s.file, await (await fetch(`samples/${s.file}`)).json());
+  const rows = idx.samples.map((s) => ({ file: s.file, orderId: cache.get(s.file).orderId, label: 'UNLABELED', scenarioId: '', scenarioName: s.title }));
+  return { name: 'the 5 sample orders', rows, load: async (r) => cache.get(r.file), hasIndex: false, notes: ['Sample orders have no labels. Label them below to see accuracy, or run as they are for repeatability, robustness, grounding and custom KPIs.'] };
+}
+
+async function setDataset(promise) {
+  $('#dataSummary').innerHTML = '<p class="muted"><span class="spinner dark"></span> Reading…</p>';
+  try {
+    S.dataset = await promise;
+    if (!S.dataset.rows.length) throw new Error('No order histories found.');
+    S.tokenProbe.tokens = null;
+    renderDataset();
+    updatePlan();
+  } catch (e) {
+    S.dataset = null;
+    $('#dataSummary').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    $('#labelTable').innerHTML = '';
+    updatePlan();
+  }
+}
+
+function renderDataset({ summaryOnly = false } = {}) {
+  const d = S.dataset;
+  const count = (l) => d.rows.filter((r) => r.label === l).length;
+  const scen = new Set(d.rows.map((r) => r.scenarioId).filter(Boolean)).size;
+  $('#dataSummary').innerHTML = `<div class="summary">
+    <div class="tile"><b>${d.rows.length.toLocaleString()}</b><span>orders · ${esc(d.name)}</span></div>
+    <div class="tile"><b>${count('FAILURE')}</b><span>failure</span></div>
+    <div class="tile"><b>${count('CONTROL')}</b><span>control</span></div>
+    <div class="tile"><b>${count('UNLABELED')}</b><span>unlabelled</span></div>
+    <div class="tile"><b>${scen}</b><span>scenarios</span></div></div>
+    ${d.notes.map((n) => `<div class="notice">${esc(n)}</div>`).join('')}
+    ${d.hasIndex ? '<div class="notice info">Labels come from the index only. Before scoring, the harness removes <code>orderSummary</code> (the narrative of what went wrong) from each order, and the scorer never sees file names. Only the optional LLM judge reads the narrative.</div>' : ''}`;
+  if (summaryOnly) return;
+  if (!d.hasIndex && d.rows.length <= 100) {
+    $('#labelTable').innerHTML = `<h3 class="sub">Label the orders <span class="muted">(optional)</span></h3>
+      <table class="labels"><thead><tr><th>Order</th><th>Label</th><th>Scenario id <span class="muted">(orders with the same id are compared)</span></th></tr></thead><tbody>
+      ${d.rows.map((r, i) => `<tr><td>${esc(r.orderId)}<div class="muted">${esc(r.scenarioName || r.file)}</div></td>
+        <td><select data-i="${i}" data-f="label"><option value="UNLABELED">Unlabelled</option><option value="FAILURE" ${r.label === 'FAILURE' ? 'selected' : ''}>Failure</option><option value="CONTROL" ${r.label === 'CONTROL' ? 'selected' : ''}>Control (no fault)</option></select></td>
+        <td><input type="text" data-i="${i}" data-f="scenarioId" value="${esc(r.scenarioId)}" placeholder="e.g. B1"/></td></tr>`).join('')}
+      </tbody></table>`;
+  } else $('#labelTable').innerHTML = '';
+}
+
+$('#labelTable').addEventListener('change', (e) => {
+  const el = e.target.closest('[data-i]');
+  if (!el) return;
+  S.dataset.rows[Number(el.dataset.i)][el.dataset.f] = el.dataset.f === 'scenarioId' ? el.value.trim() : el.value;
+  renderDataset({ summaryOnly: true });
+  updatePlan();
+});
+
+// uploads
+$('#zipInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) setDataset(loadZip(f)); e.target.value = ''; });
+$('#filesInput').addEventListener('change', (e) => { const fs = [...e.target.files]; if (fs.length) setDataset(loadFiles(fs, `${fs.length} files`)); e.target.value = ''; });
+$('#folderInput').addEventListener('change', (e) => {
+  const fs = [...e.target.files];
+  if (fs.length) setDataset(loadFiles(fs, (fs[0].webkitRelativePath || '').split('/')[0] || 'folder'));
+  e.target.value = '';
+});
+$('#samplesBtn').addEventListener('click', () => setDataset(loadSamples()));
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', (e) => {
+  const fs = [...(e.dataTransfer?.files || [])];
+  if (!fs.length) return;
+  setDataset(fs.length === 1 && /\.zip$/i.test(fs[0].name) ? loadZip(fs[0]) : loadFiles(fs, `${fs.length} files`));
+});
+
+// ------------------------------------------------------------------ engine, key, memory
+
+function readAppSettings() { try { return JSON.parse(localStorage.getItem('oes.settings') || '{}'); } catch { return {}; } }
+
+function initKey() {
+  const app = readAppSettings();
+  if (app.apiKey) { $('#apiKey').value = app.apiKey; $('#rememberKey').checked = true; $('#keyStatus').textContent = 'Using the key saved in this browser (shared with the Scoring page).'; }
+}
+$('#rememberKey').addEventListener('change', persistKey);
+$('#apiKey').addEventListener('change', () => { persistKey(); updatePlan(); });
+$('#apiKey').addEventListener('input', () => updatePlan());
+function persistKey() {
+  const app = readAppSettings();
+  if ($('#rememberKey').checked) {
+    app.apiKey = $('#apiKey').value.trim();
+    if (!app.provider) app.provider = 'anthropic';
+  } else if (app.apiKey) app.apiKey = '';
+  localStorage.setItem('oes.settings', JSON.stringify(app));
+}
+$('#testKey').addEventListener('click', async () => {
+  const key = $('#apiKey').value.trim();
+  if (!key) { $('#keyStatus').innerHTML = '<span class="err">Enter a key first.</span>'; return; }
+  $('#keyStatus').textContent = 'Testing…';
+  try {
+    const r = await callModel({ provider: 'anthropic', apiKey: key, model: $('#model').value.trim() || 'claude-opus-5-5', maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
+    $('#keyStatus').innerHTML = `<span class="ok">✓ Connected to ${esc(r.model)}.</span>`;
+  } catch (e) { $('#keyStatus').innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`; }
+});
+
+async function resolveMemory() {
+  const m = S.strategy.memory;
+  let mem = [], label = 'none';
+  try {
+    if (m === 'browser') {
+      const st = JSON.parse(localStorage.getItem('oes.v1') || 'null');
+      mem = st?.memory || []; label = "this browser's memory";
+    } else if (m === 'mock') {
+      if (!resolveMemory.mock) resolveMemory.mock = (await (await fetch('memory/mock-memory.json')).json()).memory || [];
+      mem = resolveMemory.mock; label = 'mock-memory.json';
+    } else if (m === 'upload') {
+      mem = S.uploadedMemory?.memory || []; label = S.uploadedMemory?.name || 'uploaded memory (none chosen)';
+    }
+  } catch (e) { toast(`Could not load memory: ${e.message}`); }
+  S.memory = mem;
+  const active = mem.filter((x) => x.status === 'active').length;
+  S.memoryLabel = m === 'none' ? 'none' : `${label} (${active} active)`;
+  $('#memoryInfo').textContent = m === 'none' ? 'Scores with no learned rules or exemplars.' : `${active} active items. With Claude, all active items go in every scoring call, which adds input tokens.`;
+}
+$('#memoryFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try { const doc = JSON.parse(await f.text()); S.uploadedMemory = { name: f.name, memory: Array.isArray(doc) ? doc : doc.memory || [] }; } catch (err) { toast(`Not a memory JSON: ${err.message}`); }
+  await resolveMemory(); S.tokenProbe.tokens = null; updatePlan();
+});
+
+// ------------------------------------------------------------------ strategy form
+
+function bindStrategyForm() {
+  const st = S.strategy;
+  $('#engine').value = st.engine; $('#model').value = st.model; $('#effort').value = st.effort; $('#memory').value = st.memory;
+  $('#trials').value = st.trials; $('#sampleMode').value = st.sampleMode; $('#sampleN').value = st.sampleN;
+  $('#threshold').value = st.expectations.decisionThreshold ?? 70;
+  $$('input[name=perturb]').forEach((c) => { c.checked = st.perturb.includes(c.value); });
+  $('#judge').checked = st.judge; $('#judgeModel').value = st.judgeModel; $('#concurrency').value = st.concurrency;
+  $('#budget').value = st.budget; $('#runName').value = st.runName; $('#seed').value = st.seed;
+  $('#scoringPrompt').value = st.scoringPrompt ?? DEFAULT_PROMPT;
+  $('#judgePrompt').value = st.judgePrompt ?? DEFAULT_JUDGE_SYSTEM;
+  const { tiers, scenarios } = st.expectations;
+  $('#expectationsJson').value = JSON.stringify({ tiers, scenarios }, null, 1);
+  renderKpiTable(); renderCustom(); syncEnabled();
+}
+
+function readStrategyForm() {
+  const st = S.strategy;
+  st.engine = $('#engine').value; st.model = $('#model').value.trim() || 'claude-opus-5-5'; st.effort = $('#effort').value; st.memory = $('#memory').value;
+  st.trials = Math.max(1, Math.min(10, Number($('#trials').value) || 1));
+  st.sampleMode = $('#sampleMode').value; st.sampleN = Math.max(1, Number($('#sampleN').value) || 1);
+  st.expectations.decisionThreshold = Math.max(1, Math.min(100, Number($('#threshold').value) || 70));
+  st.perturb = $$('input[name=perturb]:checked').map((c) => c.value);
+  st.judge = $('#judge').checked; st.judgeModel = $('#judgeModel').value.trim() || st.model;
+  st.concurrency = Math.max(1, Math.min(16, Number($('#concurrency').value) || 1));
+  st.budget = $('#budget').value; st.runName = $('#runName').value.trim(); st.seed = Number($('#seed').value) || 7;
+  st.baseline = $('#baseline').value === '__upload' ? st.baseline : $('#baseline').value;
+  const sp = $('#scoringPrompt').value; st.scoringPrompt = sp.trim() && sp !== DEFAULT_PROMPT ? sp : null;
+  const jp = $('#judgePrompt').value; st.judgePrompt = jp.trim() && jp !== DEFAULT_JUDGE_SYSTEM ? jp : null;
+  saveStrategy();
+}
+
+function syncEnabled() {
+  const claude = $('#engine').value === 'anthropic';
+  $('#model').disabled = !claude; $('#effort').disabled = !claude;
+  $('#scoringPrompt').disabled = !claude;
+  $('#sampleN').disabled = $('#sampleMode').value === 'all';
+  $('#judgeModel').disabled = !$('#judge').checked;
+}
+
+$('#stepEngine').addEventListener('change', async (e) => {
+  if (e.target.id === 'memory') {
+    if (e.target.value === 'upload' && !S.uploadedMemory) $('#memoryFile').click();
+  }
+  if (['apiKey', 'rememberKey'].includes(e.target.id)) return;
+  readStrategyForm(); syncEnabled();
+  if (['memory', 'engine'].includes(e.target.id) || e.target.id === 'scoringPrompt') { await resolveMemory(); S.tokenProbe.tokens = null; }
+  updatePlan();
+});
+$('#stepStrategy').addEventListener('change', (e) => {
+  if (e.target.id === 'baseline' && e.target.value === '__upload') { $('#baselineFile').click(); return; }
+  readStrategyForm(); syncEnabled(); updatePlan();
+});
+$('#stepStrategy').addEventListener('input', (e) => { if (['trials', 'sampleN', 'budget'].includes(e.target.id)) { readStrategyForm(); updatePlan(); } });
+$('#resetScoringPrompt').addEventListener('click', () => { $('#scoringPrompt').value = DEFAULT_PROMPT; readStrategyForm(); S.tokenProbe.tokens = null; updatePlan(); });
+$('#resetJudgePrompt').addEventListener('click', () => { $('#judgePrompt').value = DEFAULT_JUDGE_SYSTEM; readStrategyForm(); });
+$('#baselineFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) { $('#baseline').value = S.strategy.baseline; return; }
+  try {
+    const run = JSON.parse(await f.text());
+    if (!Array.isArray(run.orders)) throw new Error('not a run record');
+    S.baselineUpload = { name: f.name, run };
+    S.strategy.baseline = '__uploaded';
+    await refreshBaselineOptions();
+    toast(`Baseline: ${f.name}`);
+  } catch (err) { toast(`Not a run JSON: ${err.message}`); $('#baseline').value = ''; }
+  e.target.value = '';
+});
+
+// ------------------------------------------------------------------ KPI definitions
+
+function thresholdCell(id, which) {
+  const th = S.strategy.expectations.thresholds[id];
+  if (!th) return '';
+  const v = th[which];
+  const shown = FRACTION.has(th.metric) ? Math.round(v * 1000) / 10 : v;
+  return `<input type="number" step="any" data-th="${id}" data-which="${which}" value="${shown}" aria-label="${which} threshold"/>`;
+}
+function renderKpiTable() {
+  const over = S.strategy.expectations.kpis || {};
+  $('#kpiTable').innerHTML = `<thead><tr><th>On</th><th></th><th>KPI</th><th>What it tests</th><th>Pass</th><th>Warn</th><th>Unit</th></tr></thead><tbody>${KPI_DEFS.map((d) => {
+    const o = over[d.id] || {};
+    const th = S.strategy.expectations.thresholds[d.id];
+    const on = o.enabled !== false;
+    return `<tr class="${on ? '' : 'off'}"><td><input type="checkbox" data-k="${d.id}" data-f="enabled" ${on ? 'checked' : ''} aria-label="Include ${esc(d.name)}"/></td>
+      <td class="n">${d.n}</td>
+      <td><input type="text" data-k="${d.id}" data-f="name" value="${esc(o.name || d.name)}"/>${d.main ? '<span class="tag">main</span>' : ''}</td>
+      <td><textarea rows="3" data-k="${d.id}" data-f="question">${esc(o.question || d.question)}</textarea></td>
+      <td>${thresholdCell(d.id, 'pass')}</td><td>${thresholdCell(d.id, 'warn')}</td>
+      <td class="dir">${th ? `${th.higherIsBetter ? 'higher is better' : 'lower is better'}<br>${FRACTION.has(th.metric) ? '%' : UNITS[th.metric] || ''} · ${esc(th.metric)}` : ''}</td></tr>`;
+  }).join('')}</tbody>`;
+}
+$('#kpiTable').addEventListener('change', (e) => {
+  const el = e.target;
+  const exp = S.strategy.expectations;
+  if (el.dataset.th) {
+    const th = exp.thresholds[el.dataset.th];
+    const v = Number(el.value);
+    if (Number.isFinite(v)) th[el.dataset.which] = FRACTION.has(th.metric) ? v / 100 : v;
+  } else if (el.dataset.k) {
+    exp.kpis = exp.kpis || {};
+    const o = (exp.kpis[el.dataset.k] = exp.kpis[el.dataset.k] || {});
+    if (el.dataset.f === 'enabled') { o.enabled = el.checked; el.closest('tr').classList.toggle('off', !el.checked); }
+    else o[el.dataset.f] = el.value.trim();
+  }
+  saveStrategy();
+});
+
+const EXAMPLES = [
+  { name: 'Explanation cites concrete evidence', prompt: "The scorer's summary and event rationales cite specific facts from the order (flight numbers, times, amounts, versions) rather than generic statements.", pass: 0.8, warn: 0.6 },
+  { name: 'Recovery is credited fairly', prompt: 'When the airline recovered well (rebooking, on-time refunds, waivers, vouchers, compensation, care) the score and explanation give credit for it; when recovery was missing or poor, they penalise it.', pass: 0.75, warn: 0.5 },
+  { name: 'Customer effort is recognised', prompt: 'Repeat contacts, chasing for updates and frustration expressed by the customer are identified and reflected in the score.', pass: 0.75, warn: 0.5 },
+];
+function addCustom(def) {
+  const list = (S.strategy.expectations.customKpis = S.strategy.expectations.customKpis || []);
+  let n = list.length + 1;
+  while (list.some((c) => c.id === `ck${n}`)) n++;
+  list.push({ id: `ck${n}`, name: def?.name || `Custom KPI ${n}`, prompt: def?.prompt || '', pass: def?.pass ?? 0.8, warn: def?.warn ?? 0.6, enabled: true });
+  saveStrategy(); renderCustom(); updatePlan();
+}
+function renderCustom() {
+  const list = S.strategy.expectations.customKpis || [];
+  $('#customKpis').innerHTML = list.length ? list.map((c, i) => `<div class="custom" data-i="${i}">
+    <label>Name <input type="text" data-f="name" value="${esc(c.name)}"/></label>
+    <label>Prompt: what should the judge check? <textarea rows="2" data-f="prompt" placeholder="e.g. The explanation names the root cause of the disruption, not just its symptoms.">${esc(c.prompt)}</textarea></label>
+    <label>Pass ≥ <input type="number" min="0" max="1" step="0.05" data-f="pass" value="${c.pass}"/></label>
+    <label>Warn ≥ <input type="number" min="0" max="1" step="0.05" data-f="warn" value="${c.warn}"/></label>
+    <button class="btn danger small" type="button" data-remove="${i}">Remove</button></div>`).join('') : '<p class="muted">None yet.</p>';
+}
+$('#customKpis').addEventListener('change', (e) => {
+  const row = e.target.closest('.custom');
+  if (!row) return;
+  const c = S.strategy.expectations.customKpis[Number(row.dataset.i)];
+  const f = e.target.dataset.f;
+  c[f] = ['pass', 'warn'].includes(f) ? Math.max(0, Math.min(1, Number(e.target.value) || 0)) : e.target.value.trim();
+  saveStrategy(); updatePlan();
+});
+$('#customKpis').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-remove]');
+  if (!b) return;
+  S.strategy.expectations.customKpis.splice(Number(b.dataset.remove), 1);
+  saveStrategy(); renderCustom(); updatePlan();
+});
+$('#addCustom').addEventListener('click', () => addCustom());
+$('#addExamples').addEventListener('click', () => {
+  const have = new Set((S.strategy.expectations.customKpis || []).map((c) => c.name));
+  EXAMPLES.filter((x) => !have.has(x.name)).forEach(addCustom);
+  if (!$('#judge').checked) { $('#judge').checked = true; readStrategyForm(); syncEnabled(); updatePlan(); toast('Turned on the LLM judge: custom KPIs are scored by it.'); }
+});
+
+$('#expectationsJson').addEventListener('change', () => {
+  try {
+    const doc = JSON.parse($('#expectationsJson').value);
+    if (!doc.tiers || !doc.scenarios) throw new Error('needs "tiers" and "scenarios"');
+    Object.assign(S.strategy.expectations, { tiers: doc.tiers, scenarios: doc.scenarios });
+    $('#expError').textContent = '';
+    saveStrategy();
+  } catch (e) { $('#expError').textContent = `Not saved: ${e.message}`; }
+});
+$('#resetExpectations').addEventListener('click', () => {
+  Object.assign(S.strategy.expectations, { tiers: S.defaults.tiers, scenarios: S.defaults.scenarios });
+  saveStrategy(); bindStrategyForm();
+});
+$('#exportStrategy').addEventListener('click', () => { readStrategyForm(); download('test-strategy.json', JSON.stringify(S.strategy, null, 1), 'application/json'); });
+$('#importStrategy').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const doc = JSON.parse(await f.text());
+    delete doc.apiKey;
+    const d = defaultStrategy();
+    S.strategy = { ...d, ...doc, expectations: { ...d.expectations, ...(doc.expectations || {}), thresholds: { ...d.expectations.thresholds, ...(doc.expectations?.thresholds || {}) } } };
+    saveStrategy(); bindStrategyForm(); await resolveMemory(); updatePlan(); toast(`Loaded ${f.name}`);
+  } catch (err) { toast(`Not a strategy JSON: ${err.message}`); }
+  e.target.value = '';
+});
+$('#resetStrategy').addEventListener('click', async () => {
+  if (!confirm('Reset the test strategy and KPI definitions to the defaults?')) return;
+  S.strategy = defaultStrategy(); saveStrategy(); bindStrategyForm(); await resolveMemory(); updatePlan();
+});
+
+// ------------------------------------------------------------------ plan & estimate
+
+function sampleSpec() {
+  const st = S.strategy;
+  return st.sampleMode === 'all' ? 'all' : st.sampleMode === 'n' ? String(st.sampleN) : `per-scenario:${st.sampleN}`;
+}
+function plannedRows() {
+  if (!S.dataset) return [];
+  try { return sampleRows(S.dataset.rows, sampleSpec(), S.strategy.seed); } catch { return S.dataset.rows; }
+}
+const activeCustom = () => (S.strategy.expectations.customKpis || []).filter((c) => c.enabled !== false && c.prompt);
+
+function probeTokens(rows) {
+  const key = `${S.dataset?.name}|${S.memoryLabel}|${S.strategy.scoringPrompt ? 'custom' : 'default'}`;
+  if (S.tokenProbe.key !== key || !S.tokenProbe.tokens) {
+    S.tokenProbe.key = key;
+    S.tokenProbe.tokens = measureTokens(rows); // cache the promise, so concurrent plan updates share one probe
+  }
+  return S.tokenProbe.tokens;
+}
+async function measureTokens(rows) {
+  const probe = rows.filter((_, i) => i % Math.max(1, Math.floor(rows.length / 12)) === 0).slice(0, 12);
+  const active = S.memory.filter((m) => m.status === 'active');
+  const prompt = S.strategy.scoringPrompt || DEFAULT_PROMPT;
+  let total = 0, n = 0;
+  for (const r of probe) {
+    try {
+      const { history } = stripLeakage(await S.dataset.load(r));
+      total += prompt.length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline: extractTimeline(history), memory: active, previous: null, baseline: 80 }).length; n++;
+    } catch { /* skip unreadable */ }
+  }
+  return n ? Math.round(total / n / 3.2) : 3000;
+}
+
+let planSeq = 0;
+async function updatePlan() {
+  const seq = ++planSeq;
+  const st = S.strategy;
+  const rows = plannedRows();
+  const claude = st.engine === 'anthropic';
+  const custom = activeCustom();
+  const tokens = claude && rows.length ? await probeTokens(rows) : 3000;
+  if (seq !== planSeq) return;
+  const est = estimateRun({ engine: st.engine, model: st.model, effort: st.effort, judgeModel: st.judgeModel, orders: rows.length, trials: st.trials, perturbCount: st.perturb.length, judge: st.judge, inputTokens: tokens, customKpis: custom.length });
+  const budget = Number(st.budget) > 0 ? Number(st.budget) : null;
+  const mins = est.paidCalls ? Math.ceil((est.paidCalls * (claude ? SECS_PER_CALL[st.effort] || 25 : 12)) / Math.max(1, st.concurrency) / 60) : null;
+  const warn = [];
+  if (!S.dataset) warn.push('Upload order histories in step 1.');
+  if (est.paidCalls && !$('#apiKey').value.trim()) warn.push('Add your Claude API key in step 2.');
+  if (custom.length && !st.judge) warn.push('Custom KPIs are scored by the LLM judge: turn the judge on in step 3, or they will show as not measured.');
+  if (claude && !PRICING[st.model]) warn.push(`No list price known for ${st.model}; the cost estimate is $0.`);
+  $('#plan').innerHTML = `
+    <div class="tile"><b>${rows.length.toLocaleString()}</b><span>orders (${esc(sampleSpec())})</span></div>
+    <div class="tile"><b>${est.scoringCalls.toLocaleString()}</b><span>${claude ? 'Claude scoring calls' : 'offline scores'} (${st.trials} run${st.trials > 1 ? 's' : ''} + ${st.perturb.length} edit${st.perturb.length === 1 ? '' : 's'} per order)</span></div>
+    ${st.judge ? `<div class="tile"><b>${est.judgeCalls.toLocaleString()}</b><span>judge calls${custom.length ? ` · ${custom.length} custom KPI${custom.length > 1 ? 's' : ''}` : ''}</span></div>` : ''}
+    ${claude ? `<div class="tile"><b>~${est.inputTokensPerCall.toLocaleString()}</b><span>input tokens per call (measured) · ~${est.outputTokensPerCall.toLocaleString()} output (assumed)</span></div>` : ''}
+    <div class="tile money"><b>${est.paidCalls ? `~${money(est.totalUsd)}` : '$0'}</b><span>${est.paidCalls ? `estimate at list prices${budget ? ` · capped at ${money(budget)}` : ''}` : 'free: no API calls'}</span></div>
+    ${mins ? `<div class="tile"><b>~${mins} min</b><span>rough duration at ${st.concurrency} parallel</span></div>` : ''}
+    ${warn.map((w) => `<div class="notice" style="flex-basis:100%">${esc(w)}</div>`).join('')}`;
+  const paid = est.paidCalls > 0;
+  $('#confirmWrap').hidden = !paid;
+  if (paid) {
+    const text = `I understand this run makes ${est.paidCalls.toLocaleString()} Claude API calls on my key and costs about ${money(est.totalUsd)} at list prices${budget ? ` (stops at ${money(budget)})` : ''}.`;
+    if ($('#confirmText').textContent !== text) { $('#confirmText').textContent = text; $('#confirmPaid').checked = false; }
+  }
+  S.plan = { rows, est, paid };
+  $('#runBtn').disabled = S.running || !S.dataset || !rows.length;
+}
+
+// ------------------------------------------------------------------ run
+
+async function getBaseline() {
+  const b = S.strategy.baseline;
+  if (!b) return null;
+  if (b === '__uploaded') return S.baselineUpload?.run || null;
+  const rec = await idb('readonly', (st) => st.get(b));
+  return rec?.run || null;
+}
+
+async function startRun({ resume = false } = {}) {
+  readStrategyForm();
+  await updatePlan();
+  const st = S.strategy;
+  const { rows, paid } = S.plan;
+  $('#runError').textContent = '';
+  const key = $('#apiKey').value.trim();
+  if (paid && !key) { $('#runError').textContent = 'Add your Claude API key in step 2.'; return; }
+  if (paid && !$('#confirmPaid').checked) { $('#runError').textContent = 'Tick the cost confirmation above to start a paid run.'; return; }
+  await resolveMemory();
+  let engine;
+  try {
+    engine = makeEngine({ engine: st.engine, model: st.model, effort: st.effort, apiKey: key, memory: S.memory, systemPrompt: st.engine === 'anthropic' ? st.scoringPrompt || undefined : undefined, maxTokens: 16000 });
+  } catch (e) { $('#runError').textContent = e.message; return; }
+  const judge = st.judge ? { settings: { provider: 'anthropic', apiKey: key, model: st.judgeModel, effort: 'medium', maxTokens: 8000 }, systemPrompt: st.judgePrompt || undefined, customKpis: activeCustom() } : null;
+  const name = st.runName || `${st.engine === 'offline' ? 'offline' : st.model}-${new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '')}`;
+
+  S.running = true; S.cancel = false;
+  $('#runBtn').disabled = true; $('#cancelBtn').hidden = false; $('#resumeBtn').hidden = true;
+  $('#progress').hidden = false; $('#bar').style.width = '0%';
+  $('#progressText').textContent = 'Starting…';
+  const t0 = Date.now();
+  let run;
+  try {
+    run = await runEval({
+      dataset: S.dataset, rows, engine, trials: st.trials, perturb: st.perturb, judge, seed: st.seed,
+      concurrency: st.engine === 'offline' && !judge ? 1 : st.concurrency,
+      budgetUsd: Number(st.budget) > 0 ? Number(st.budget) : Infinity,
+      order: st.engine === 'offline' ? 'order-major' : 'trial-major',
+      yieldEvery: st.engine === 'offline' ? 40 : 1,
+      previous: resume ? S.lastRun : undefined,
+      shouldStop: () => S.cancel,
+      meta: { name: resume ? S.lastRun.meta.name : name, dataset: S.dataset.name, datasetOrders: S.dataset.rows.length, sample: sampleSpec(), memory: S.memoryLabel, model: st.engine === 'offline' ? 'heuristic-v1' : st.model, effort: st.engine === 'offline' ? null : st.effort, scoringPrompt: st.scoringPrompt ? 'custom' : 'default', estimateUsd: Math.round(S.plan.est.totalUsd * 100) / 100 },
+      onProgress: ({ done, total, spent }) => {
+        const pct = Math.round((done / total) * 100);
+        $('#bar').style.width = `${pct}%`;
+        const el = (Date.now() - t0) / 1000;
+        const eta = done ? Math.round((el / done) * (total - done)) : 0;
+        $('#progressText').textContent = `${done.toLocaleString()} of ${total.toLocaleString()} calls (${pct}%) · ${S.plan.paid ? `spent ~${money(spent)} · ` : ''}${Math.round(el)} s elapsed${done < total ? ` · about ${eta > 90 ? `${Math.round(eta / 60)} min` : `${eta} s`} left` : ''}`;
+      },
+    });
+  } catch (e) {
+    $('#runError').textContent = `Run failed: ${e.message}`;
+  }
+  S.running = false;
+  $('#cancelBtn').hidden = true;
+  $('#runBtn').disabled = false;
+  if (!run) return;
+  S.lastRun = run;
+  const partial = run.meta.cancelled || run.meta.stoppedByBudget;
+  $('#resumeBtn').hidden = !partial;
+  $('#progressText').textContent = `${run.meta.cancelled ? 'Cancelled' : run.meta.stoppedByBudget ? 'Stopped at the budget cap' : 'Finished'} in ${Math.round((Date.now() - t0) / 1000)} s${run.meta.spentUsd ? ` · spent ~${money(run.meta.spentUsd)}` : ''}.${partial ? ' The report covers what was scored; Resume continues the run.' : ''}`;
+  run.meta.baselineId = st.baseline || null;
+  const id = await saveRun(run);
+  if (!partial) { $('#runName').value = ''; readStrategyForm(); }
+  await showReport(run, await getBaseline());
+  await renderHistory(id);
+}
+$('#runBtn').addEventListener('click', () => startRun());
+$('#resumeBtn').addEventListener('click', () => startRun({ resume: true }));
+$('#cancelBtn').addEventListener('click', () => { S.cancel = true; $('#progressText').textContent = 'Cancelling: waiting for calls in flight…'; });
+
+// ------------------------------------------------------------------ report
+
+async function showReport(run, baseline) {
+  readStrategyForm();
+  const report = computeReport(run, { baseline, expectations: S.strategy.expectations });
+  S.lastReport = report; S.lastRun = run;
+  S.lastHtml = renderHtml(report);
+  const counts = report.kpis.reduce((o, k) => ({ ...o, [k.status]: (o[k.status] || 0) + 1 }), {});
+  $('#stepReport').hidden = false;
+  $('#reportTitle').textContent = `Report: ${run.meta.name}`;
+  $('#reportSub').textContent = `${report.meta.orders.toLocaleString()} orders · ${run.meta.engine} · ${counts.pass || 0} pass, ${counts.warn || 0} warn, ${counts.fail || 0} fail${baseline ? ` · baseline ${baseline.meta?.name}` : ''}`;
+  const frame = $('#reportFrame');
+  frame.onload = () => { try { frame.style.height = `${frame.contentDocument.documentElement.scrollHeight + 24}px`; } catch { /* ignore */ } };
+  frame.srcdoc = S.lastHtml;
+  $('#stepReport').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function download(name, text, type = 'text/html') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const fileBase = () => (S.lastRun?.meta.name || 'evaluation').replace(/[^\w.-]+/g, '_');
+$('#dlReport').addEventListener('click', () => download(`${fileBase()}-report.html`, S.lastHtml));
+$('#dlRun').addEventListener('click', () => download(`${fileBase()}-run.json`, JSON.stringify(S.lastRun), 'application/json'));
+$('#dlKpis').addEventListener('click', () => download(`${fileBase()}-kpis.json`, JSON.stringify(S.lastReport, null, 1), 'application/json'));
+$('#openTab').addEventListener('click', () => window.open(URL.createObjectURL(new Blob([S.lastHtml], { type: 'text/html' })), '_blank'));
+$('#recompute').addEventListener('click', async () => { if (S.lastRun) { await showReport(S.lastRun, await getBaseline()); toast('Report recomputed with the current KPI settings.'); } });
+
+// ------------------------------------------------------------------ saved runs (IndexedDB)
+
+function openDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('oes-eval', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('runs', { keyPath: 'id' });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function idb(mode, fn) {
+  const db = await openDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('runs', mode);
+    const req = fn(tx.objectStore('runs'));
+    tx.oncomplete = () => res(req?.result); tx.onerror = () => rej(tx.error);
+  });
+}
+async function saveRun(run) {
+  const id = run.meta.id || `${run.meta.name}@${run.meta.startedAt}`;
+  run.meta.id = id;
+  const summary = { name: run.meta.name, startedAt: run.meta.startedAt, engine: run.meta.engine, orders: run.orders.length, trials: run.meta.trials, spent: runSpend(run), status: run.meta.cancelled ? 'cancelled' : run.meta.stoppedByBudget ? 'budget stop' : 'complete', memory: run.meta.memory };
+  try { await idb('readwrite', (st) => st.put({ id, summary, run })); } catch (e) { toast(`Could not save the run in this browser: ${e.message}. Download it instead.`, 6000); }
+  return id;
+}
+async function listRuns() { try { return (await idb('readonly', (st) => st.getAll())) || []; } catch { return []; } }
+
+async function renderHistory(highlight) {
+  const runs = (await listRuns()).sort((a, b) => String(b.summary.startedAt).localeCompare(String(a.summary.startedAt)));
+  $('#history').innerHTML = runs.length ? `<table class="hist"><thead><tr><th>Run</th><th>Engine</th><th>Orders × runs</th><th>Memory</th><th>Spend</th><th>Status</th><th></th></tr></thead><tbody>${runs.map((r) => `
+    <tr${r.id === highlight ? ' style="background:var(--teal-50)"' : ''}><td><b>${esc(r.summary.name)}</b><div class="muted">${esc(String(r.summary.startedAt).replace('T', ' ').slice(0, 16))}</div></td>
+    <td>${esc(r.summary.engine)}</td><td>${r.summary.orders.toLocaleString()} × ${r.summary.trials}</td><td>${esc(r.summary.memory || '')}</td><td>${money(r.summary.spent || 0)}</td><td>${esc(r.summary.status)}</td>
+    <td class="actions"><button class="link" data-open="${esc(r.id)}">Report</button><button class="link" data-base="${esc(r.id)}">Use as baseline</button><button class="link" data-dl="${esc(r.id)}">Download</button><button class="link" data-del="${esc(r.id)}">Delete</button></td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted">No runs yet.</p>';
+  await refreshBaselineOptions(runs);
+}
+async function refreshBaselineOptions(runs) {
+  runs = runs || (await listRuns());
+  const cur = S.strategy.baseline;
+  $('#baseline').innerHTML = `<option value="">None</option>${runs.map((r) => `<option value="${esc(r.id)}">${esc(r.summary.name)} · ${esc(r.summary.engine)}</option>`).join('')}${S.baselineUpload ? `<option value="__uploaded">Uploaded: ${esc(S.baselineUpload.name)}</option>` : ''}<option value="__upload">Upload a run JSON…</option>`;
+  $('#baseline').value = [...$('#baseline').options].some((o) => o.value === cur) ? cur : '';
+}
+$('#history').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const id = b.dataset.open || b.dataset.base || b.dataset.dl || b.dataset.del;
+  const rec = await idb('readonly', (st) => st.get(id));
+  if (!rec) return;
+  if (b.dataset.open) {
+    const baseRec = rec.run.meta.baselineId && rec.run.meta.baselineId !== '__uploaded' ? await idb('readonly', (st) => st.get(rec.run.meta.baselineId)) : null;
+    await showReport(rec.run, baseRec?.run || null);
+    $('#resumeBtn').hidden = rec.summary.status === 'complete';
+  } else if (b.dataset.base) {
+    S.strategy.baseline = id; saveStrategy(); await refreshBaselineOptions(); toast(`Drift baseline: ${rec.summary.name}`);
+  } else if (b.dataset.dl) {
+    download(`${rec.summary.name.replace(/[^\w.-]+/g, '_')}-run.json`, JSON.stringify(rec.run), 'application/json');
+  } else if (b.dataset.del) {
+    if (!confirm(`Delete the saved run "${rec.summary.name}" from this browser?`)) return;
+    await idb('readwrite', (st) => st.delete(id));
+    if (S.strategy.baseline === id) { S.strategy.baseline = ''; saveStrategy(); }
+    await renderHistory();
+  }
+});
+$('#importRun').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const run = JSON.parse(await f.text());
+    if (!Array.isArray(run.orders) || !run.meta) throw new Error('not a run record');
+    run.meta.name = run.meta.name || f.name.replace(/\.json$/i, '');
+    run.meta.startedAt = run.meta.startedAt || new Date().toISOString();
+    const id = await saveRun(run);
+    await renderHistory(id); toast(`Imported ${run.meta.name}`);
+  } catch (err) { toast(`Not a run JSON: ${err.message}`); }
+  e.target.value = '';
+});
+
+// ------------------------------------------------------------------ boot
+
+(async function boot() {
+  try {
+    S.defaults = await (await fetch('eval/config/expectations.json')).json();
+  } catch {
+    $('#runError').textContent = 'Could not load eval/config/expectations.json. Serve the app over http (npm start), not from file://.';
+    return;
+  }
+  S.strategy = loadStrategy();
+  initKey();
+  bindStrategyForm();
+  await resolveMemory();
+  await renderHistory();
+  updatePlan();
+})();

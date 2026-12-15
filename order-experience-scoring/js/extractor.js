@@ -91,6 +91,7 @@ export function extractTimeline(history) {
       const before = clone(state);
       const ts = patch?.lastModifiedInfo?.dateTime || patch?.createdInfo?.dateTime || null;
       const notes = patch.orderNotes || [];
+      ctx.oldPatch = op?.old?.order || {};
       const events = op.changeTypeCode === 'CREATE' ? createEvents(v, patch) : modifyEvents(v, patch, before, ctx, notes);
       mergeInto(state, patch);
       postProcess(v, patch, before, state, events, ctx, notes);
@@ -194,7 +195,8 @@ function modifyEvents(v, patch, before, ctx, notes) {
         evidence: [
           { path: evPath(v, 'new', `${base}.attributeExtensions.${ext.delayInd ? 'delayMinutes' : 'delayMinutes'}`), value: ext.delayMinutes, label: 'Delay minutes' },
           ...(ext.exceedsPolicyThresholdInd !== undefined ? [{ path: evPath(v, 'new', `${base}.attributeExtensions.exceedsPolicyThresholdInd`), value: ext.exceedsPolicyThresholdInd, label: 'Exceeds threshold' }] : []),
-          { path: evPath(v, 'old', `${base}.productAttributes.categorySpecificAttributes.dep.scheduledDateTime`), value: dep, label: 'Old departure' },
+          // cite the old departure only where this version's "old" side records it
+          { path: evPath(v, 'old', `${base}.productAttributes.categorySpecificAttributes.dep.scheduledDateTime`), value: depTime(productById(ctx.oldPatch, p.entityId)), label: 'Old departure' },
           { path: evPath(v, 'new', `${base}.productAttributes.categorySpecificAttributes.dep.scheduledDateTime`), value: depTime(p), label: 'New departure' },
         ].filter((x) => x.value !== undefined),
       }));

@@ -33,6 +33,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand h1 { font-size: 18px; font-weight: 650; letter-spacing: .2px; }
 .brand .sub { margin: 2px 0 0; font-size: 12px; opacity: .75; }
+.topnav { display: flex; gap: 4px; }
+.topnav a { color: #fff; text-decoration: none; font-size: 13.5px; font-weight: 550; padding: 7px 12px; border-radius: 8px; opacity: .8; }
+.topnav a:hover { opacity: 1; background: #ffffff1a; }
+.topnav a[aria-current="page"] { opacity: 1; background: #ffffff26; }
 .topbar-actions { display: flex; align-items: center; gap: 10px; }
 .engine-badge { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #ffffff1f; border: 1px solid #ffffff33; white-space: nowrap; }
 

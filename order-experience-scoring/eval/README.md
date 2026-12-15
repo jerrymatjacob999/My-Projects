@@ -1,0 +1,165 @@
+# Evaluation harness
+
+Runs a labelled set of order histories through the order experience scorer, then reports on
+**10 KPIs**. The three main KPIs are **accuracy**, **score drift** and **repeatability**. Like RAGAS,
+each metric is a small, documented calculation with a pass/warn/fail threshold. There is also an
+optional LLM judge for the metrics that need judgement (root-cause recall, explanation
+faithfulness, severity). It has no dependencies and runs on Node 18+.
+
+```
+dataset (zip | folder)  ──►  run.mjs  ──►  runs/<name>.json  ──►  report.mjs  ──►  reports/<name>/report.html
+   labels from the index       N trials per order          (+ a baseline run)        kpis.json, summary.md
+   orderSummary removed        + perturbed copies
+                               + optional LLM judge
+```
+
+## Evaluation page (UI)
+
+`eval.html` is the same harness in the browser, with no install. Open it from the **Evaluation**
+link in the app's top bar (`npm start`, then http://localhost:8080/eval.html, or the GitHub Pages
+site). It works in five steps:
+
+1. **Order histories.** Upload the dataset zip as delivered, JSON files plus an index CSV, or a
+   folder, or use the 5 bundled samples. Files are read in the browser and never uploaded. Labels
+   come from the index CSV (`file`, `label`, `scenarioId`, and optionally `scenarioName`,
+   `category`, `createdUtc`). Without an index you can label up to 100 orders in a table.
+   Unlabelled orders still get repeatability, robustness, grounding, operations and custom KPIs.
+2. **Engine and Claude key.** Offline (free) or Claude, the model and effort, and your API key.
+   The key is sent only to api.anthropic.com, is never written into a strategy or run file, and
+   is saved in this browser only if you tick "Remember". **Test key** makes one tiny call. Choose the
+   memory to score with: none, this browser's memory, the 100-item mock memory, or an uploaded
+   memory JSON. The Claude scoring prompt can be edited, for example to A/B-test a prompt against a
+   baseline run.
+3. **Test strategy.**
+   * Runs per order: how many times each order is scored, for repeatability.
+   * Which orders: all, a stratified sample of N, or N per scenario.
+   * The decision threshold.
+   * Robustness edits.
+   * The LLM judge, with its own editable prompt.
+   * Parallel calls, a budget cap, the drift baseline (a saved run or an uploaded run JSON), the run
+     name and the seed.
+4. **KPI definitions.**
+   * Turn any of the 10 KPIs off, rename it, reword the question it answers, and set its pass/warn
+     levels.
+   * Add **custom KPIs defined by a prompt**. The LLM judge scores every order 0–1 against each
+     prompt, and pass/warn apply to the mean. "Add example KPIs" adds three to start from.
+   * The scenario expectations (tiers, signals, paired controls) are editable as JSON.
+   * The whole strategy exports and imports as JSON, and the CLI accepts an exported strategy as
+     `--expectations`.
+5. **Run.**
+   * The plan shows the call count, input tokens measured on your orders, the cost at list prices
+     and a rough duration.
+   * A paid run needs a ticked confirmation that states the number of calls and the cost.
+   * Progress shows spend and time left. **Cancel** keeps what was scored and **Resume** continues.
+
+The report appears on the page with downloads for the HTML report, the run JSON and kpis.json.
+**Recompute** applies changed KPI settings without re-scoring. Runs are kept in the browser
+(IndexedDB): open a run's report, use it as the drift baseline, download it or delete it, and
+import run JSON files made by the CLI.
+
+## Quick start (CLI)
+
+```bash
+cd order-experience-scoring
+
+# 1. Score every order 3 times with the offline engine (free, about 10 s for 1,000 orders)
+node eval/run.mjs --data ~/Downloads/synthetic_order_histories_1000.zip --memory none --name offline-no-memory
+
+# 2. Score again with a different setup (here: with the 100-item mock memory)
+node eval/run.mjs --data ~/Downloads/synthetic_order_histories_1000.zip --memory memory/mock-memory.json --name offline-mock-memory
+
+# 3. Report the second run, using the first as the drift baseline
+node eval/report.mjs --run eval/runs/offline-mock-memory.json --baseline eval/runs/offline-no-memory.json
+open eval/reports/offline-mock-memory/report.html
+```
+
+`--data` takes the zip as delivered, a folder with `order_index.csv` and `orders/`, or a `.jsonl.gz`.
+
+## Scoring with Claude (paid)
+
+```bash
+export ANTHROPIC_API_KEY=...        # your key; it is read from the environment only
+
+# Always look at the plan and estimate first: this makes no API calls
+node eval/run.mjs --data ds.zip --engine anthropic --sample per-scenario:3 --trials 3 --perturb none --estimate
+
+# Small pilot run (~60 calls), capped at $10
+node eval/run.mjs --data ds.zip --engine anthropic --sample 20 --trials 3 --perturb none --budget-usd 10 --yes
+
+# Full measurement run: 3 orders per scenario x 3 trials, plus the judge
+node eval/run.mjs --data ds.zip --engine anthropic --sample per-scenario:3 --trials 3 --perturb rename \
+  --judge anthropic --budget-usd 80 --yes --name opus-5-5-high
+node eval/report.mjs --run eval/runs/opus-5-5-high.json --baseline eval/runs/offline-no-memory.json
+```
+
+* A paid run does not start without `--yes`. `--budget-usd` stops new calls once the spend estimated from real usage reaches the cap.
+* Progress is checkpointed every 25 calls. After an interruption or a budget stop, re-run with `--resume` and the same `--name`.
+* Transient errors (429, 5xx, 529 overloaded) are retried with backoff. Other failures are recorded and counted by KPI 10.
+* Estimates at list prices for Claude Opus 5.5, effort high, no memory. They assume about 4,000 output tokens per call (thinking plus the tool call):
+  * About $0.09 per scoring call.
+  * About $46 for the 504-call stratified run.
+  * About $91 for all 1,000 orders scored once.
+  * The 100-item memory adds about 7,500 input tokens per call.
+  * The report shows the real token counts and spend.
+
+## The 10 KPIs
+
+| # | KPI | Main metric (pass / warn) | Also reported |
+|---|---|---|---|
+| 1 | **Accuracy** | Balanced accuracy of "score < 70 means failure" (≥ 85% / ≥ 70%); recall and specificity must also pass | Confusion matrix, precision, F1, the best threshold, per category, per trial |
+| 2 | **Score drift** | Mean \|Δ\| per order vs a baseline run (≤ 2 / ≤ 5 pts); band changes ≤ 5% / ≤ 10% | Mean Δ, p95, PSI, verdict flips, change in accuracy, by category, largest moves, within-run drift between trials, temporal drift by month created |
+| 3 | **Repeatability** | Mean SD of the same order across trials (≤ 1.5 / ≤ 3 pts); band flips ≤ 2% / ≤ 5% | % identical, verdict flips, repeatability coefficient, ICC, event-impact SD, least repeatable scenarios and orders |
+| 4 | **Scenario consistency** | Median SD within a scenario (≤ 4 / ≤ 8 pts) | Scenario map (range, IQR, mean against the expected band), modal band share, variance explained by scenario |
+| 5 | **Discrimination** | ROC AUC, failures below controls (≥ 0.9 / ≥ 0.75) | ROC curve, mean gap, Cohen's d, matched failure/control pairs |
+| 6 | **Severity alignment** | Share of scores inside the expected range for the scenario's tier (≥ 80% / ≥ 60%) | Too lenient / too harsh per tier, rank correlation, judge verdict |
+| 7 | **Root-cause detection** | Share of failure orders where the fault's signal event appears with a negative impact (≥ 80% / ≥ 60%) | Extractor coverage gaps, unexplained changes, judge root-cause recall |
+| 8 | **Grounding and faithfulness** | Cited evidence paths that resolve on the order (≥ 99% / ≥ 95%) | Dropped paths, rejected model events, skipped events, judge faithfulness |
+| 9 | **Robustness** | Mean \|Δ\| after edits that should not matter: names, dates, ids (≤ 1 / ≤ 3 pts) | Per edit, band flips, noise floor from repeatability |
+| 10 | **Operations** | Calls that failed after retries (≤ 1% / ≤ 5%) | Latency p50/p95, tokens, cost per call and per 1,000 orders, fallbacks |
+
+## Configuration: `config/expectations.json`
+
+Thresholds and the per-scenario ground truth beyond the label are **reviewer assumptions**, kept in
+one editable file. After an edit, re-run `report.mjs`; no re-scoring is needed.
+
+* `decisionThreshold`: the score below which an order counts as a failed experience (70).
+* `tiers`: the expected score range per severity (severe, major, moderate, handled, clean).
+* `scenarios.<id>`:
+  * `tier`.
+  * `signals`: the event types that show the fault.
+  * `gap`: names a fault the extractor has no event type for.
+  * `pairedControl`: the no-fault scenario it must score below.
+* `thresholds`: the pass/warn levels per KPI. `also` adds secondary checks; the worst grade wins.
+* `kpis.<id>` (optional): `{ "enabled": false }` drops a KPI; `name` and `question` relabel it.
+* `customKpis` (optional): `[{ "id": "ck1", "name": "...", "prompt": "what the judge checks", "pass": 0.8, "warn": 0.6 }]`.
+  Scored by the judge (`--judge anthropic`), numbered from 11.
+* `judgeSystemPrompt` (optional): replaces the judge's system prompt.
+
+`--expectations` also accepts a strategy exported from the Evaluation page. Its judge and scoring
+prompts are used too. `--scoring-prompt <file>` replaces the Claude scoring system prompt for one run.
+
+## Guarantees
+
+* **No label leakage.**
+  * The harness deletes `orderSummary` before scoring and never passes file names or index columns to the scorer.
+  * Only the judge reads the narrative.
+* **Same code path as the app.**
+  * Every score comes from `scoreOrder()` in `js/scorer.js`, with memory frozen.
+  * "Previous score" anchoring is off, so trials are independent.
+* **Reproducible.** Sampling and perturbations are seeded (`--seed`).
+
+## Files
+
+* `../eval.html`, `../js/eval-app.js`, `../css/eval.css`: the Evaluation page.
+* `run.mjs`: the runner CLI.
+* `report.mjs`: the report CLI. `--fail-on fail` makes it usable as a CI gate.
+* `lib/dataset-core.mjs`: CSV parsing, the zip reader, stratified sampling and leakage stripping (browser-safe).
+* `lib/dataset.mjs`: Node file and zip loading on top of it.
+* `lib/engines.mjs`: the offline and Claude engines, retries, pricing and trial records.
+* `lib/runner.mjs`: trials, perturbations, the judge, the budget cap and resume.
+* `lib/perturb.mjs`: the robustness edits.
+* `lib/judge.mjs`: the LLM judge.
+* `lib/kpis.mjs`: the 10 KPIs and the findings.
+* `lib/report-html.mjs`: the HTML and Markdown reports.
+* `runs/`: run records (git-ignored, about 4.5 MB per 1,000 orders × 3 trials).
+* `reports/`: generated reports. `reports/offline-mock-memory/` is the committed reference run.
