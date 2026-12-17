@@ -136,3 +136,69 @@ test('scoreOrder records runs and exposes the previous score', async () => {
   assert.equal(b.result.previous.overallScore, a.result.overallScore);
   assert.equal(store.runs(h.orderId).length, 2);
 });
+
+// ---- carrier cancellation and recovery ----
+// Cancel outbound AX501 (product 3) and rebook onto product 9 in the same update. `carry` lists the
+// booked services (service item ids on product 3) recreated on the new flight; the rest are left behind.
+function cancelAndRebook(carry, { note = 'AX501 cancelled due to adverse weather. Passengers rebooked onto AX503; tickets reissued. All ancillaries and special service requests carried over and reconfirmed.', segExt = null, cancelExt = {} } = {}) {
+  const services = { 5: { oi: 1, prod: 5, sub: 'CHECKED', type: 'BAGGAGE' }, 7: { oi: 1, prod: 7, sub: 'SPECIAL_MEAL', type: 'MEAL' }, 6: { oi: 2, prod: 6, sub: 'EXTRA_LEGROOM', type: 'SEAT' }, 8: { oi: 2, prod: 8, sub: 'LOUNGE', type: 'SERVICE' } };
+  const products = [
+    { entityId: 3, entityType: 'PRODUCT', attributeExtensions: { cancelledInd: true, cancellationReasonCode: 'ADVERSE_WEATHER', ...cancelExt } },
+    { entityId: 9, entityType: 'PRODUCT', productType: 'FLIGHT', productCategory: 'RTT', productSubType: 'SEGMENT', attributeExtensions: segExt, productAttributes: { categorySpecificAttributes: { dep: { scheduledDateTime: '2026-09-11T20:30:00.000+00:00', locationCode: 'DEL' }, arrival: { scheduledDateTime: '2026-09-12T02:30:00.000+00:00', locationCode: 'SIN' } }, productSpecificAttributes: { marketingCarrierInfo: { carrierCode: 'AX', marketingCarrierNumberText: '503' }, flightSegmentID: 'Isgm1187a503' } }, productRelationships: [{ productRefIds: [1], relationshipType: 'PARENT' }, { productRefIds: [3], relationshipType: 'REPLACES' }] },
+  ];
+  const items = { 1: [{ entityId: 1, entityType: 'SERVICE_ITEM', serviceStatus: 'CANCELLED' }, { entityId: 20, entityType: 'SERVICE_ITEM', serviceStatus: 'CONFIRMED', relationships: [{ entityRefType: 'INDIVIDUAL', entityRefIds: [1] }, { entityRefType: 'PRODUCT', entityRefIds: [9] }] }],
+    2: [{ entityId: 3, entityType: 'SERVICE_ITEM', serviceStatus: 'CANCELLED' }, { entityId: 21, entityType: 'SERVICE_ITEM', serviceStatus: 'CONFIRMED', relationships: [{ entityRefType: 'INDIVIDUAL', entityRefIds: [2] }, { entityRefType: 'PRODUCT', entityRefIds: [9] }] }] };
+  let next = 30;
+  for (const id of carry) {
+    const s = services[id];
+    const pid = next++;
+    products.push({ entityId: pid, entityType: 'PRODUCT', productType: s.type, productCategory: 'ANCILLARY', productSubType: s.sub, productRelationships: [{ productRefIds: [9], relationshipType: 'PARENT' }] });
+    items[s.oi].push({ entityId: next++, entityType: 'SERVICE_ITEM', serviceStatus: 'CONFIRMED', attributeExtensions: { carriedOverFromServiceItemId: id }, price: { amount: 0, currencyCode: 'USD' }, relationships: [{ entityRefType: 'INDIVIDUAL', entityRefIds: [s.oi] }, { entityRefType: 'PRODUCT', entityRefIds: [pid] }] },
+      { entityId: id, entityType: 'SERVICE_ITEM', serviceStatus: 'REPLACED' });
+  }
+  return appendVersion(createdOnly(loadSample('ancillaries-at-booking-completed.json')), {
+    lastModifiedInfo: { dateTime: '2026-09-05T10:00:00.000Z' },
+    products,
+    orderItems: Object.entries(items).map(([oi, serviceItems]) => ({ entityId: Number(oi), entityType: 'ORDER_ITEM', serviceItems })),
+    orderNotes: [{ entityId: 1, entityType: 'ORDER_NOTE', noteType: 'OPERATIONAL', noteContent: note, timeStamp: '2026-09-05T10:00:00.000Z', userId: 'sys-reaccom' }],
+  });
+}
+
+test('cancellation: same-update rebooking is the airline’s, not a customer request, and is not penalised twice', () => {
+  const tl = extractTimeline(cancelAndRebook([5, 7, 6, 8]));
+  const rebook = tl.events.find((e) => e.type === 'REBOOKED');
+  assert.equal(rebook.facts.voluntary, false, '"special service requests" in an airline note is not a customer request');
+  assert.equal(rebook.facts.afterCancellation, true);
+  assert.equal(rebook.facts.sameUpdate, true);
+  assert.ok(!types(tl).includes('SEGMENT_CANCELLED'), 'the cancelled segment is scored once, on FLIGHT_CANCELLED');
+  assert.ok(!types(tl).includes('ANCILLARY_ADDED'), 'carried-over services are not new purchases');
+  assert.equal(tl.events.find((e) => e.type === 'ANCILLARY_TRANSFERRED').facts.count, 4);
+});
+
+test('cancellation: everything carried over recovers to Good; services left behind do not', () => {
+  const good = scoreHeuristic(extractTimeline(cancelAndRebook([5, 7, 6, 8])));
+  const bad = extractTimeline(cancelAndRebook([5]));
+  const lost = bad.events.find((e) => e.type === 'ANCILLARY_FAILED');
+  assert.ok(lost?.facts.lostInRebooking);
+  assert.equal(lost.facts.count, 3);
+  assert.ok(good.overallScore >= 70, `all carried over: ${good.overallScore}`);
+  assert.ok(scoreHeuristic(bad).overallScore < 70, `services lost: ${scoreHeuristic(bad).overallScore}`);
+});
+
+test('cancellation: duty of care given or withheld, and short notice, move the score', () => {
+  const cared = scoreHeuristic(extractTimeline(cancelAndRebook([5, 7, 6, 8], { cancelExt: { dutyOfCareRequiredInd: true, dutyOfCareProvidedInd: true } })));
+  const stranded = extractTimeline(cancelAndRebook([5, 7, 6, 8], { cancelExt: { dutyOfCareRequiredInd: true, dutyOfCareProvidedInd: false, cancellationNoticeHours: 6 } }));
+  assert.ok(types(stranded).includes('CARE_MISSING'));
+  assert.ok(cared.events.some((e) => e.type === 'CARE_PROVIDED'));
+  assert.ok(scoreHeuristic(stranded).overallScore < 70);
+  assert.ok(cared.overallScore > scoreHeuristic(stranded).overallScore + 15);
+});
+
+test('cancellation: every new event cites evidence that resolves against the raw history', () => {
+  for (const h of [cancelAndRebook([5]), cancelAndRebook([5, 7, 6, 8], { cancelExt: { dutyOfCareRequiredInd: true, dutyOfCareProvidedInd: false } })]) {
+    for (const e of extractTimeline(h).events) {
+      assert.ok(e.evidence.length, `${e.type} has evidence`);
+      for (const x of e.evidence) assert.ok(resolvePath(h, x.path).ok, `${e.type}: ${x.path}`);
+    }
+  }
+});

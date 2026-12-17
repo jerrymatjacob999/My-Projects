@@ -200,6 +200,7 @@ Scoring framework (learn and refine it from the memory provided):
 - Bands: Excellent >= 85, Good 70-84, Fair 50-69, Poor < 50.
 - Disruptions caused by the airline (delays, schedule changes, cancellations, missed connections, undelivered paid services) are negative. Scale them by severity (duration, threshold breaches, short notice, number of passengers affected).
 - Recovery actions (rebooking, waivers, vouchers, refunds within the quoted time, services carried over) recover part of the loss. They rarely fully offset the disruption.
+- A carrier cancellation stays a poor experience even after a rebooking. It recovers to Good only with clear evidence of care: a new flight confirmed in the same update, every booked service carried over, hotel and meals while passengers wait, or a full refund within the quoted time. Booked services left behind or left unconfirmed, duty of care owed but not given, refunds short of the entitlement or past the promised date, and fees charged for a change the airline caused all make it worse.
 - Customer effort is negative: repeat contacts, chasing for status, and expressed frustration. Routine enquiries with no friction are neutral.
 - Customer-initiated changes (voluntary cancellation, buying ancillaries, updating contact details) are neutral to slightly positive. Never punish the airline for the customer's own choice.
 - Smooth completion and fulfilment of everything booked is positive.
