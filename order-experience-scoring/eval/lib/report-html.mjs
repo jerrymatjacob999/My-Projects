@@ -379,6 +379,14 @@ section{background:var(--surface);border:1px solid var(--border);border-radius:1
 .pass .pi{background:var(--good)}.warn .pi{background:var(--warning);color:#0b0b0b}.fail .pi{background:var(--critical)}.not_measured .pi{background:var(--axis)}
 .findings{list-style:none;padding:0;margin:0}.findings li{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:4px 10px;padding:10px 0;border-top:1px solid var(--grid)}.findings li:first-child{border-top:0}
 .findings b{display:block}.findings p{margin:2px 0 0;color:var(--ink2)}
+.findings .do{color:var(--ink)}.findings .do b{display:inline}.findings details{margin-top:4px;font-size:12.5px;color:var(--ink2)}.findings details summary{cursor:pointer;color:var(--ink2)}
+section.summary{border-width:2px}
+.summary .verdict{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:650;margin:0 0 6px}
+.summary .lead{margin:0 0 12px;font-size:15px}
+.summary .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px 20px}
+.summary h3{font-size:13px;margin:0 0 4px;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
+.summary ul,.summary ol{margin:0;padding-left:18px}.summary li{margin:3px 0}
+details.terms{margin-top:12px;font-size:13px;color:var(--ink2)}details.terms summary{cursor:pointer}details.terms dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:8px 0 0}details.terms dt{font-weight:600;color:var(--ink)}details.terms dd{margin:0}
 .stats{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 6px}.stats.col{flex-direction:column}
 .stat{background:var(--plane);border-radius:10px;padding:8px 12px;min-width:130px}.sl{font-size:12px;color:var(--ink2)}.sv{font-size:18px;font-weight:600}.ss{font-size:11px;color:var(--ink2)}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px;align-items:start}
@@ -416,6 +424,31 @@ document.addEventListener('mouseleave',()=>tip.style.display='none');
 const btn=document.querySelector('.themebtn');btn&&btn.addEventListener('click',()=>{const r=document.documentElement;const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=dark?'light':'dark'});
 `;
 
+/** Plain-language summary for business readers, plus a short glossary. */
+function summaryBox(report, thr) {
+  const sm = report.summary;
+  if (!sm) return '';
+  const list = (xs, tag = 'ul') => (xs.length ? `<${tag}>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</${tag}>` : '<p class="note">None.</p>');
+  return `<section id="summary" class="summary" aria-label="Summary">
+<p class="verdict">${pill(sm.status)}<span>${esc(sm.verdict)}</span></p>
+<p class="lead">${esc(sm.headline)}</p>
+<div class="cols">
+<div><h3>Needs attention</h3>${list(sm.attention)}</div>
+<div><h3>Recommended next steps</h3>${list(sm.next, 'ol')}</div>
+<div><h3>Working well</h3>${list(sm.working)}</div>
+</div>
+<details class="terms"><summary>Terms used in this report</summary><dl>
+<dt>Score</dt><dd>0 to 100 for each order. Every order starts at 80; problems take points off and good recovery adds them back. Ratings: Excellent 85+, Good 70–84, Fair 50–69, Poor under 50.</dd>
+<dt>Bad experience</dt><dd>An order scoring under ${thr}. These are the customers the score would flag for follow-up.</dd>
+<dt>Orders that went wrong</dt><dd>Test orders known to contain a problem for the customer (labelled FAILURE in the test data).</dd>
+<dt>Orders that went well</dt><dd>Test orders with no fault, including disruptions the airline handled correctly (labelled CONTROL).</dd>
+<dt>Kind of problem</dt><dd>A scenario: a type of fault, such as a double charge or a missed connection. The test data has several orders of each kind.</dd>
+<dt>Baseline</dt><dd>An earlier run the scores are compared with, to see whether a change (model, prompt or memory) moved them.</dd>
+<dt>Pass / Warn / Fail</dt><dd>Whether a measure meets its target (Pass), is close (Warn) or misses it (Fail). Targets can be changed in the test strategy.</dd>
+</dl></details>
+</section>`;
+}
+
 export function renderHtml(report) {
   const mt = report.meta;
   const thr = mt.threshold ?? 70;
@@ -430,10 +463,11 @@ export function renderHtml(report) {
 <h1>Order experience score — evaluation report</h1>
 <div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control${mt.orders - mt.failures - mt.controls ? `, ${num(mt.orders - mt.failures - mt.controls, 0)} unlabelled` : ''}, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.baseline ? ` · baseline ${esc(mt.baseline.name)}` : ''}</div>
 <div class="meta">${counts.pass || 0} pass · ${counts.warn || 0} warn · ${counts.fail || 0} fail · ${counts.not_measured || 0} not measured</div>
-<nav class="toc"><a href="#findings">Findings</a>${report.kpis.map((k) => `<a href="#kpi-${esc(k.id)}">${k.n}. ${esc(k.name)}</a>`).join('')}<a href="#scenarios">All scenarios</a><a href="#method">Method</a></nav>
+<nav class="toc"><a href="#summary">Summary</a><a href="#findings">Findings</a>${report.kpis.map((k) => `<a href="#kpi-${esc(k.id)}">${k.n}. ${esc(k.name)}</a>`).join('')}<a href="#scenarios">All scenarios</a><a href="#method">Method</a></nav>
 </header>
+${summaryBox(report, thr)}
 ${scorecard(report.kpis)}
-<section id="findings"><h2>Findings</h2><ul class="findings">${report.findings.length ? '' : '<li><span></span><div><p>No findings.</p></div></li>'}${report.findings.map((f) => `<li>${pill(f.kind || 'not_measured')}<div><b>${esc(f.title)}</b><p>${esc(f.text)}</p></div></li>`).join('')}</ul></section>
+<section id="findings"><h2>Findings</h2><ul class="findings">${report.findings.length ? '' : '<li><span></span><div><p>No findings.</p></div></li>'}${report.findings.map((f) => `<li>${pill(f.kind || 'not_measured')}<div><b>${esc(f.title)}</b><p>${esc(f.text)}</p>${f.action ? `<p class="do"><b>What to do:</b> ${esc(f.action)}</p>` : ''}${f.detail ? `<details><summary>Technical detail</summary>${esc(f.detail)}</details>` : ''}</div></li>`).join('')}</ul></section>
 ${K.accuracy ? sAccuracy(K.accuracy, report, thr) : ''}
 ${K.drift ? sDrift(K.drift, report) : ''}
 ${K.repeatability ? sRepeat(K.repeatability, report) : ''}
@@ -453,10 +487,15 @@ ${methodology(report)}
 /** Markdown summary for pull requests and chat. */
 export function renderMarkdown(report) {
   const mt = report.meta;
-  const lines = [`# Order experience score — evaluation (${mt.name})`, '', `${mt.engine} · memory ${mt.memory} · ${mt.orders} orders · ${mt.trials} trial(s)${mt.baseline ? ` · baseline ${mt.baseline.name}` : ''}`, '', '| # | KPI | Result | Status |', '|---|---|---|---|'];
+  const lines = [`# Order experience score — evaluation (${mt.name || "unnamed run"})`, '', `${mt.engine} · memory ${mt.memory ?? "not recorded"} · ${mt.orders} orders · ${mt.trials} trial(s)${mt.baseline ? ` · baseline ${mt.baseline.name}` : ''}`, '', '| # | KPI | Result | Status |', '|---|---|---|---|'];
   const cell = (x) => String(x).replace(/\|/g, '\\|');
   for (const k of report.kpis) lines.push(`| ${k.n} | ${k.name}${k.main ? ' (main)' : ''} | ${cell(`${k.display} — ${k.label}`)} | ${STATUS[k.status].text} |`);
+  const sm = report.summary;
+  if (sm) {
+    lines.splice(4, 0, `**${sm.verdict}.** ${sm.headline}`, '');
+    if (sm.next.length) lines.splice(6, 0, '**Recommended next steps**', '', ...sm.next.map((x, i) => `${i + 1}. ${x}`), '');
+  }
   lines.push('', '## Findings', '');
-  for (const f of report.findings) lines.push(`- **${STATUS[f.kind || 'not_measured'].text}: ${f.title}.** ${f.text}`);
+  for (const f of report.findings) lines.push(`- **${STATUS[f.kind || 'not_measured'].text}: ${f.title}.** ${f.text}${f.action ? ` *What to do:* ${f.action}` : ''}`);
   return lines.join('\n') + '\n';
 }

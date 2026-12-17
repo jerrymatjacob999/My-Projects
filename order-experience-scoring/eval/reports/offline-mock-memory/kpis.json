@@ -34,7 +34,7 @@
    "name": "offline-no-memory",
    "memory": "none"
   },
-  "generatedAt": "2026-12-15T09:51:48.700Z"
+  "generatedAt": "2026-12-17T09:55:30.205Z"
  },
  "kpis": [
   {
@@ -4893,44 +4893,128 @@
  },
  "findings": [
   {
+   "id": "accuracy",
    "kind": "fail",
-   "title": "Balanced accuracy 61.9% at the 70 threshold",
-   "text": "414 of 820 failure orders score below 70 (recall 50.5%); 132 of 180 controls score 70 or more (specificity 73.3%). The best single threshold would be 67 (balanced accuracy 68%), so part of the error is calibration: scores sit on the wrong side of the threshold."
+   "title": "The score catches about 5 in 10 bad experiences and wrongly flags about 1 in 4 good ones",
+   "text": "Of 820 orders where something went wrong for the customer, 414 scored below 70 and were correctly flagged; the other 406 looked fine to the score. Of 180 orders that went well, 48 were wrongly flagged as bad experiences. Overall the score gets 62% right, counting bad and good orders equally (the target is 85%).",
+   "action": "Do not use the score on its own to decide which customers need follow-up yet. Moving the line from 70 to 67 would help a little (68% right), but the bigger gains come from the fixes below.",
+   "detail": "Balanced accuracy 61.9% at threshold 70: recall 50.5% (414/820), specificity 73.3% (132/180), precision 89.6%, F1 0.646. Best single threshold 67 (balanced accuracy 68%)."
   },
   {
+   "id": "discrimination",
    "kind": "fail",
-   "title": "21 failure scenarios mostly score 70 or above",
-   "text": "B3 Operating carrier or equipment change (mean 93.7); B5 Involuntary cabin or product downgrade (mean 90); A3 Service sold that the operating carrier cannot fulfil (mean 89.1); E4 Duplicate or excess collection (mean 88.6); D1 Order item unconfirmed beyond SLA (mean 87); E5 Paid and undelivered, nothing raised (mean 87); D2 Partner fulfilment status unretrievable (mean 86.3); A4 Order created from a split/merge with orphaned references (mean 86); G1 Partner retry loop without resolution (mean 86); G4 Data quality defect affecting fulfilment (mean 85.8); B7 Denied boarding or oversale (mean 82.8); E7 Authorisation expired before settlement (mean 79.9); and 9 more."
+   "title": "The score only partly tells bad experiences apart from good ones",
+   "text": "Take one order that went wrong and one that went well: the score rates the bad one lower 65 times out of 100 (guessing would give 50, a perfect score 100). On average, bad experiences score 70.5 and good ones 77.6, a gap of only 7.1 points.",
+   "action": "This is a problem with what the score can see, not with where the line is drawn. First add detection for the kinds of problem the scorer cannot see yet (listed below).",
+   "detail": "ROC AUC 0.652; mean gap 7.1 pts; Cohen's d 0.53; matched failure/control pairs ordered correctly 78.2% (41 pairs)."
   },
   {
+   "id": "gaps",
+   "kind": "fail",
+   "title": "13 of 41 kinds of problem are invisible to the scorer",
+   "text": "The part of the system that reads the order history cannot recognise these problems yet, so the score only sees the routine changes around them. For example: Queue or workflow item not worked; Travel document or visa validity broken by a reroute; Partner retry loop without resolution; Fare attribute silently changed; and 9 more.",
+   "action": "Add detection for the 13 kinds of problem the scorer cannot see yet (listed under Findings). This is the single biggest improvement available.",
+   "detail": "Failure scenarios with no extractor event type: G3 Queue or workflow item not worked; H4 Travel document or visa validity broken by a reroute; G1 Partner retry loop without resolution; C6 Fare attribute silently changed; H5 Duty of care not provided; D2 Partner fulfilment status unretrievable; E6 Compensation paid twice for the same event (airline-side money fault); H1 Compensation obligation not assessed after a qualifying delay; D1 Order item unconfirmed beyond SLA; A4 Orphaned references after an order split or merge; B5 Involuntary cabin or product downgrade; D4 Ticket not reissued after an involuntary change; D6 Order stuck mid-transaction."
+  },
+  {
+   "id": "missed",
+   "kind": "fail",
+   "title": "21 kinds of problem usually go unnoticed",
+   "text": "Customers who had these problems mostly got a score of 70 or more, so they would not be flagged for follow-up. The worst: Operating carrier or equipment change (typical score 94); Involuntary cabin or product downgrade (typical score 90); Service sold that the operating carrier cannot fulfil (typical score 89); Duplicate or excess collection (typical score 89); and 17 more.",
+   "action": "Most of these are problems the scorer cannot see yet. Add detection for them first, then re-run this evaluation.",
+   "detail": "Failure scenarios with under 50% of orders below 70: B3 Operating carrier or equipment change (mean 93.7); B5 Involuntary cabin or product downgrade (mean 90); A3 Service sold that the operating carrier cannot fulfil (mean 89.1); E4 Duplicate or excess collection (mean 88.6); D1 Order item unconfirmed beyond SLA (mean 87); E5 Paid and undelivered, nothing raised (mean 87); D2 Partner fulfilment status unretrievable (mean 86.3); A4 Order created from a split/merge with orphaned references (mean 86); G1 Partner retry loop without resolution (mean 86); G4 Data quality defect affecting fulfilment (mean 85.8); B7 Denied boarding or oversale (mean 82.8); E7 Authorisation expired before settlement (mean 79.9); F3 Inconsistent information given across contacts (mean 78.4); A2 Order created without settled payment (mean 77.1); D6 Order stuck mid-transaction (mean 77); E6 Compensation already granted for the same event (mean 75.6); F1 Commitment made and missed (mean 72.9); E1 Refund past committed timeline (mean 72.3); E2 Refund amount below entitlement (mean 71.8); C7 Meal or dietary service not carried (mean 68.4); F2 Repeat contact on an unresolved issue (mean 67.4)."
+  },
+  {
+   "id": "severity",
+   "kind": "fail",
+   "title": "Serious problems are often scored too kindly",
+   "text": "Each kind of problem has an expected score range (for example a severe failure should score under 60). 47% of orders landed in their range. 480 orders scored higher than their problem deserves and 48 scored lower.",
+   "action": "Make the penalties for serious problems larger, so their scores better reflect how bad the experience was.",
+   "detail": "In-range rate 47.2%; mean distance outside range 7.09 pts; severity rank correlation 0.446; too lenient 480, too harsh 48 of 1000."
+  },
+  {
+   "id": "drift",
+   "kind": "fail",
+   "title": "Scores shifted compared with offline-no-memory: about 1 in 8 orders changed rating",
+   "text": "12.4% of orders moved to a different rating (for example from Good to Fair), and 5.6% switched between \"bad experience\" and \"fine\". On average a score moved 1.96 points, and scores fell by 0.53 overall. The share the score gets right went from 64.4% to 61.9%.",
+   "action": "Do not adopt the change being tested as it is: it made the score less accurate than offline-no-memory.",
+   "detail": "Mean Δ -0.53 pts, mean |Δ| 1.96, p95 |Δ| 5, max 12; band changes 12.4%; verdict flips 5.6%; PSI 0.087. Largest category shift: Servicing and communication conduct (-3.69)."
+  },
+  {
+   "id": "weak",
    "kind": "warn",
-   "title": "4 control scenarios score below 70",
-   "text": "N02 Cancellation rebooked with all services carried over (mean 66.3); N10 EU261/UK261 delay proactively assessed and paid (mean 68.1); N13 Overnight rebook with hotel and meals provided (mean 57.1); N15 Special assistance and meal carried over after change (mean 68.8). These are disruptions the airline handled correctly; the score penalises the disruption itself more than it credits the recovery."
+   "title": "16 kinds of problem the scorer can see are rarely flagged as the cause",
+   "text": "The scorer recognises these events but usually does not count them against the experience. For example: Refund past committed timeline (flagged in 0% of cases); Involuntary change repriced as voluntary (flagged in 0% of cases); Paid ancillary not carried to the new segment (flagged in 0% of cases); Service sold that the operating carrier cannot fulfil (flagged in 0% of cases); and 12 more.",
+   "action": "Review how much weight the scoring rules or prompt give to events the scorer recognises but rarely counts as the cause.",
+   "detail": "E1 Refund past committed timeline: detection 0% (expects REFUND); E8 Involuntary change repriced as voluntary: detection 0% (expects PAYMENT_DUE); C1 Paid ancillary not carried to the new segment: detection 0% (expects ANCILLARY_FAILED); A3 Service sold that the operating carrier cannot fulfil: detection 0% (expects ANCILLARY_FAILED); C2 Baggage allowance reduced by fare or carrier mapping: detection 0% (expects ANCILLARY_FAILED); C7 Meal or dietary service not carried: detection 0% (expects ANCILLARY_FAILED); B3 Operating carrier or equipment change: detection 0% (expects SCHEDULE_CHANGE or ANCILLARY_FAILED); E5 Paid and undelivered, nothing raised: detection 0% (expects ANCILLARY_FAILED); G4 Data quality defect affecting fulfilment: detection 0% (expects ANCILLARY_FAILED); C3 Special assistance dropped or left unconfirmed: detection 0% (expects ANCILLARY_FAILED); E2 Refund amount below entitlement: detection 0% (expects REFUND); E4 Duplicate or excess collection: detection 0% (expects PAYMENT_DUE); D5 Service detached from any live segment: detection 0% (expects ANCILLARY_FAILED); E3 Fee charged that policy waives: detection 0% (expects PAYMENT_DUE); F3 Inconsistent information given across contacts: detection 40% (expects CUSTOMER_CONTACT); F5 Notification sent to an unreachable contact number: detection 45% (expects MISSED_CONNECTION)."
   },
   {
-   "kind": "fail",
-   "title": "13 of 41 failure scenarios have no event type the extractor can emit",
-   "text": "Add extractor rules (and event types) for: G3 Queue or workflow item not worked; H4 Travel document or visa validity broken by a reroute; G1 Partner retry loop without resolution; C6 Fare attribute silently changed; H5 Duty of care not provided; D2 Partner fulfilment status unretrievable; E6 Compensation paid twice for the same event (airline-side money fault); H1 Compensation obligation not assessed after a qualifying delay; D1 Order item unconfirmed beyond SLA; A4 Orphaned references after an order split or merge; B5 Involuntary cabin or product downgrade; D4 Ticket not reissued after an involuntary change; D6 Order stuck mid-transaction. Until then the scorer can only see the disruption around these faults, not the fault itself."
-  },
-  {
+   "id": "harsh",
    "kind": "warn",
-   "title": "16 modelled scenarios are rarely detected",
-   "text": "E1 Refund past committed timeline: 0% (expects REFUND); E8 Involuntary change repriced as voluntary: 0% (expects PAYMENT_DUE); C1 Paid ancillary not carried to the new segment: 0% (expects ANCILLARY_FAILED); A3 Service sold that the operating carrier cannot fulfil: 0% (expects ANCILLARY_FAILED); C2 Baggage allowance reduced by fare or carrier mapping: 0% (expects ANCILLARY_FAILED); C7 Meal or dietary service not carried: 0% (expects ANCILLARY_FAILED); B3 Operating carrier or equipment change: 0% (expects SCHEDULE_CHANGE or ANCILLARY_FAILED); E5 Paid and undelivered, nothing raised: 0% (expects ANCILLARY_FAILED); G4 Data quality defect affecting fulfilment: 0% (expects ANCILLARY_FAILED); C3 Special assistance dropped or left unconfirmed: 0% (expects ANCILLARY_FAILED); E2 Refund amount below entitlement: 0% (expects REFUND); E4 Duplicate or excess collection: 0% (expects PAYMENT_DUE); D5 Service detached from any live segment: 0% (expects ANCILLARY_FAILED); E3 Fee charged that policy waives: 0% (expects PAYMENT_DUE); F3 Inconsistent information given across contacts: 40% (expects CUSTOMER_CONTACT); F5 Notification sent to an unreachable contact number: 45% (expects MISSED_CONNECTION)."
+   "title": "4 kinds of well-handled disruption are scored as bad experiences",
+   "text": "In these orders the airline did the right thing, for example rebooking or refunding on time, yet the score still rates the experience as poor. It punishes the disruption itself more than it rewards a good recovery. Examples: Cancellation rebooked with all services carried over (typical score 66); EU261/UK261 delay proactively assessed and paid (typical score 68); Overnight rebook with hotel and meals provided (typical score 57); Special assistance and meal carried over after change (typical score 69).",
+   "action": "Give more credit for good recovery in the scoring rules, prompt or memory, so staff are not sent to customers who were already looked after.",
+   "detail": "Control scenarios with under 50% of orders at 70+: N02 Cancellation rebooked with all services carried over (mean 66.3); N10 EU261/UK261 delay proactively assessed and paid (mean 68.1); N13 Overnight rebook with hotel and meals provided (mean 57.1); N15 Special assistance and meal carried over after change (mean 68.8)."
   },
   {
-   "kind": "fail",
-   "title": "Drift vs baseline: mean -0.53 pts, 12.4% of orders changed band",
-   "text": "PSI 0.087 (stable). Balanced accuracy went from 64.4% to 61.9%, so the change hurt accuracy. Largest category shift: Servicing and communication conduct (-3.69)."
+   "id": "consistency",
+   "kind": "warn",
+   "title": "8 kinds of problem get very different scores from one customer to the next",
+   "text": "Customers with the same kind of problem can be rated quite differently, depending on what else happened on their booking. For example: Repeat contact on an unresolved issue (scores from 38 to 84); Fee charged that policy waives (scores from 49 to 88); Inconsistent information given across contacts (scores from 54 to 89); Queue or workflow not worked (scores from 55 to 89); and 4 more.",
+   "action": "For the kinds of problem with the widest spread of scores, check which other events push the score up or down, and whether that is fair.",
+   "detail": "F2 (SD 14.39, 38-84); E3 (SD 13.66, 49-88); F3 (SD 13.55, 54-89); G3 (SD 12.02, 55-89); F1 (SD 11.07, 56-87); F5 (SD 10.77, 52-89); E6 (SD 9.41, 62-96); C7 (SD 8.54, 56-76)."
+  },
+  {
+   "id": "repeatability",
+   "kind": "pass",
+   "title": "Scoring the same order again gives the same result",
+   "text": "Each of 1,000 orders was scored 3 times and got the same score every time. This is expected for the free offline scorer, which follows fixed rules; run the evaluation with Claude to check the AI's consistency.",
+   "action": "No action needed.",
+   "detail": "Mean SD 0 pts, p95 0; identical 100%; band flips 0%; verdict flips 0%; repeatability coefficient 0 pts; ICC 1."
   },
   {
    "kind": "pass",
-   "title": "Scores are identical on every repeat",
-   "text": "1000 orders were each scored 3 times with the same result. The offline engine is deterministic, so this is expected; run the Claude engine with --trials 3 to measure model repeatability."
+   "title": "Every reason given for a score can be traced back to the order record",
+   "text": "All 50,196 pieces of evidence the score cites exist in the orders.",
+   "action": "No action needed.",
+   "detail": "Grounded rate 100%; 50196 evidence paths."
   },
   {
-   "kind": "warn",
-   "title": "8 scenarios score inconsistently across their orders",
-   "text": "F2 (SD 14.39, 38-84); E3 (SD 13.66, 49-88); F3 (SD 13.55, 54-89); G3 (SD 12.02, 55-89); F1 (SD 11.07, 56-87); F5 (SD 10.77, 52-89); E6 (SD 9.41, 62-96); C7 (SD 8.54, 56-76). The same fault scores differently depending on surrounding events; check which events drive the spread."
+   "kind": "pass",
+   "title": "Names, dates and booking numbers do not affect the score",
+   "text": "Changing passenger names, shifting all dates or renumbering the booking left every score unchanged, as it should.",
+   "action": "No action needed.",
+   "detail": "Mean |Δ| 0 across rename, shift, reid."
+  },
+  {
+   "id": "operations",
+   "kind": "pass",
+   "title": "No technical failures",
+   "text": "6,000 scoring attempts ran without errors. This run had no API cost.",
+   "action": "No action needed.",
+   "detail": "Error rate 0%; retried 0; latency p50 1 ms, p95 2 ms; cost $0."
   }
- ]
+ ],
+ "summary": {
+  "status": "fail",
+  "verdict": "Not ready to rely on yet",
+  "headline": "Of 820 orders where something went wrong for the customer, the score flagged 414 (about 5 in 10). It also wrongly flagged 48 of 180 orders that went well (about 1 in 4).",
+  "working": [
+   "Scoring the same order again gives the same result",
+   "Every reason given for a score can be traced back to the order record",
+   "Names, dates and booking numbers do not affect the score",
+   "No technical failures"
+  ],
+  "attention": [
+   "The score catches about 5 in 10 bad experiences and wrongly flags about 1 in 4 good ones",
+   "The score only partly tells bad experiences apart from good ones",
+   "13 of 41 kinds of problem are invisible to the scorer",
+   "21 kinds of problem usually go unnoticed"
+  ],
+  "next": [
+   "Do not adopt the change being tested as it is: it made the score less accurate than offline-no-memory.",
+   "Add detection for the 13 kinds of problem the scorer cannot see yet (listed under Findings). This is the single biggest improvement available.",
+   "Give more credit for good recovery in the scoring rules, prompt or memory, so staff are not sent to customers who were already looked after."
+  ]
+ }
 }

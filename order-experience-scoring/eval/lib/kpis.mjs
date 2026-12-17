@@ -431,53 +431,249 @@ export function computeReport(run, { baseline = null, expectations = {} } = {}) 
     bands: Object.fromEntries(BANDS.map((b) => [b, { failure: rows.filter((r) => r.o.label === 'FAILURE' && r.band === b).length, control: rows.filter((r) => r.o.label === 'CONTROL' && r.band === b).length }])),
   };
   report.findings = findings(report, expectations);
+  report.summary = businessSummary(report);
   return report;
 }
 
-/** Plain-language findings and recommendations derived from the KPIs. */
+// ------------------------------------------------------------------ findings, in plain language
+// Each finding: { kind, title, text, action, detail }. title/text/action are written for a
+// business reader (no statistics jargon); detail keeps the technical numbers for analysts.
+
+/** A rate as a plain fraction: 0.505 -> "about 5 in 10", 0.124 -> "about 1 in 8". */
+const inTen = (x) => {
+  if (!Number.isFinite(x)) return 'an unknown share';
+  if (x <= 0) return 'none';
+  if (x >= 0.995) return 'all';
+  if (x < 0.02) return 'fewer than 1 in 50';
+  if (x < 0.45) return `about 1 in ${Math.round(1 / x)}`;
+  return `about ${Math.round(x * 10)} in 10`;
+};
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+const examples = (xs, fmt, max = 4) => xs.slice(0, max).map(fmt).join('; ') + (xs.length > max ? `; and ${xs.length - max} more` : '');
+const KIND_ORDER = { fail: 0, warn: 1, not_measured: 2, pass: 3 };
+
 export function findings(report, exp) {
   const F = [];
   const K = Object.fromEntries(report.kpis.map((k) => [k.id, k]));
   const thr = exp.decisionThreshold ?? 70;
+  const offline = String(report.meta.engine).startsWith('offline');
+
+  // 1 accuracy
   const a = K.accuracy?.metrics || {};
-  if (K.accuracy && K.accuracy.value != null) F.push({ kind: K.accuracy.status, title: `Balanced accuracy ${pct(a.balancedAccuracy)} at the ${thr} threshold`, text: `${a.tp} of ${a.tp + a.fn} failure orders score below ${thr} (recall ${pct(a.recall)}); ${a.tn} of ${a.tn + a.fp} controls score ${thr} or more (specificity ${pct(a.specificity)}). The best single threshold would be ${a.bestThreshold} (balanced accuracy ${pct(a.bestBalancedAccuracy)}), so ${Math.abs(a.bestThreshold - thr) <= 2 ? 'moving the threshold would not help much: the errors are in ranking, not calibration' : 'part of the error is calibration: scores sit on the wrong side of the threshold'}.` });
+  if (K.accuracy && K.accuracy.value != null) {
+    const bad = a.tp + a.fn, good = a.tn + a.fp;
+    const calib = Math.abs(a.bestThreshold - thr) > 2;
+    F.push({
+      id: 'accuracy', kind: K.accuracy.status,
+      title: `The score catches ${inTen(a.recall)} bad experiences and wrongly flags ${inTen(1 - a.specificity)} good ones`,
+      text: `Of ${plural(bad, 'order')} where something went wrong for the customer, ${a.tp.toLocaleString('en')} scored below ${thr} and were correctly flagged; the other ${a.fn.toLocaleString('en')} looked fine to the score. Of ${plural(good, 'order')} that went well, ${a.fp.toLocaleString('en')} were wrongly flagged as bad experiences. Overall the score gets ${Math.round(a.balancedAccuracy * 100)}% right, counting bad and good orders equally (the target is ${Math.round((exp.thresholds?.accuracy?.pass ?? 0.85) * 100)}%).`,
+      action: K.accuracy.status === 'pass' ? 'The score can be used to flag bad experiences. Keep re-running this evaluation after every change.'
+        : calib ? `Do not use the score on its own to decide which customers need follow-up yet. Moving the line from ${thr} to ${a.bestThreshold} would help a little (${Math.round(a.bestBalancedAccuracy * 100)}% right), but the bigger gains come from the fixes below.`
+          : 'Do not use the score on its own to decide which customers need follow-up yet. Moving the line would not help; the fixes below are needed.',
+      detail: `Balanced accuracy ${pct(a.balancedAccuracy)} at threshold ${thr}: recall ${pct(a.recall)} (${a.tp}/${bad}), specificity ${pct(a.specificity)} (${a.tn}/${good}), precision ${pct(a.precision)}, F1 ${r3(a.f1)}. Best single threshold ${a.bestThreshold} (balanced accuracy ${pct(a.bestBalancedAccuracy)}).`,
+    });
+  }
 
-  const missed = report.scenarios.filter((s) => s.label === 'FAILURE' && s.correct < 0.5).sort((x, y) => y.mean - x.mean);
-  if (missed.length) F.push({ kind: 'fail', title: `${missed.length} failure scenarios mostly score ${thr} or above`, text: missed.slice(0, 12).map((s) => `${s.scenarioId} ${s.name} (mean ${s.mean})`).join('; ') + (missed.length > 12 ? `; and ${missed.length - 12} more` : '') + '.' });
-  const harsh = report.scenarios.filter((s) => s.label === 'CONTROL' && s.correct < 0.5);
-  if (harsh.length) F.push({ kind: 'warn', title: `${harsh.length} control scenarios score below ${thr}`, text: harsh.map((s) => `${s.scenarioId} ${s.name} (mean ${s.mean})`).join('; ') + '. These are disruptions the airline handled correctly; the score penalises the disruption itself more than it credits the recovery.' });
+  // 5 discrimination
+  const di = K.discrimination;
+  if (di && di.value != null) {
+    const m = di.metrics;
+    F.push({
+      id: 'discrimination', kind: di.status,
+      title: di.status === 'pass' ? 'The score clearly ranks bad experiences below good ones' : 'The score only partly tells bad experiences apart from good ones',
+      text: `Take one order that went wrong and one that went well: the score rates the bad one lower ${Math.round(m.auc * 100)} times out of 100 (guessing would give 50, a perfect score 100). On average, bad experiences score ${m.failureMean} and good ones ${m.controlMean}, a gap of only ${m.gap} points.`,
+      action: di.status === 'pass' ? 'No action needed.' : 'This is a problem with what the score can see, not with where the line is drawn. First add detection for the kinds of problem the scorer cannot see yet (listed below).',
+      detail: `ROC AUC ${m.auc}; mean gap ${m.gap} pts; Cohen's d ${m.cohenD}; matched failure/control pairs ordered correctly ${pct(m.matchedPairOrdering)} (${m.matchedPairs} pairs).`,
+    });
+  }
 
+  // blind spots: no event type for the fault
   const det = K.detection;
   if (det?.byScenario) {
     const gaps = det.byScenario.filter((s) => !s.modelled);
-    if (gaps.length) F.push({ kind: 'fail', title: `${gaps.length} of ${det.byScenario.length} failure scenarios have no event type the extractor can emit`, text: `Add extractor rules (and event types) for: ${gaps.map((s) => `${s.key} ${s.gap || s.name}`).join('; ')}. Until then the scorer can only see the disruption around these faults, not the fault itself.` });
+    if (gaps.length) F.push({ id: 'gaps',
+      kind: 'fail',
+      title: `${gaps.length} of ${det.byScenario.length} kinds of problem are invisible to the scorer`,
+      text: `The part of the system that reads the order history cannot recognise these problems yet, so the score only sees the routine changes around them. For example: ${examples(gaps, (s) => s.gap || s.name)}.`,
+      action: `Add detection for the ${gaps.length} kinds of problem the scorer cannot see yet (listed under Findings). This is the single biggest improvement available.`,
+      detail: `Failure scenarios with no extractor event type: ${gaps.map((s) => `${s.key} ${s.gap || s.name}`).join('; ')}.`,
+    });
     const weak = det.byScenario.filter((s) => s.modelled && s.rate < 0.5);
-    if (weak.length) F.push({ kind: 'warn', title: `${weak.length} modelled scenarios are rarely detected`, text: weak.map((s) => `${s.key} ${s.name}: ${pct(s.rate)} (expects ${s.signals.join(' or ')})`).join('; ') + '.' });
+    if (weak.length) F.push({ id: 'weak',
+      kind: 'warn',
+      title: `${plural(weak.length, 'kind')} of problem the scorer can see are rarely flagged as the cause`,
+      text: `The scorer recognises these events but usually does not count them against the experience. For example: ${examples(weak, (s) => `${s.name} (flagged in ${Math.round(s.rate * 100)}% of cases)`)}.`,
+      action: 'Review how much weight the scoring rules or prompt give to events the scorer recognises but rarely counts as the cause.',
+      detail: weak.map((s) => `${s.key} ${s.name}: detection ${pct(s.rate)} (expects ${s.signals.join(' or ')})`).join('; ') + '.',
+    });
   }
+
+  // problems that mostly score as fine
+  const missed = report.scenarios.filter((s) => s.label === 'FAILURE' && s.correct < 0.5).sort((x, y) => y.mean - x.mean);
+  if (missed.length) F.push({ id: 'missed',
+    kind: 'fail',
+    title: `${plural(missed.length, 'kind')} of problem usually go unnoticed`,
+    text: `Customers who had these problems mostly got a score of ${thr} or more, so they would not be flagged for follow-up. The worst: ${examples(missed, (s) => `${s.name} (typical score ${Math.round(s.mean)})`)}.`,
+    action: 'Most of these are problems the scorer cannot see yet. Add detection for them first, then re-run this evaluation.',
+    detail: `Failure scenarios with under 50% of orders below ${thr}: ${missed.map((s) => `${s.scenarioId} ${s.name} (mean ${s.mean})`).join('; ')}.`,
+  });
+
+  // well-handled disruptions scored as bad
+  const harsh = report.scenarios.filter((s) => s.label === 'CONTROL' && s.correct < 0.5);
+  if (harsh.length) F.push({ id: 'harsh',
+    kind: 'warn',
+    title: `${plural(harsh.length, 'kind')} of well-handled disruption are scored as bad experiences`,
+    text: `In these orders the airline did the right thing, for example rebooking or refunding on time, yet the score still rates the experience as poor. It punishes the disruption itself more than it rewards a good recovery. Examples: ${examples(harsh, (s) => `${s.name} (typical score ${Math.round(s.mean)})`)}.`,
+    action: 'Give more credit for good recovery in the scoring rules, prompt or memory, so staff are not sent to customers who were already looked after.',
+    detail: `Control scenarios with under 50% of orders at ${thr}+: ${harsh.map((s) => `${s.scenarioId} ${s.name} (mean ${s.mean})`).join('; ')}.`,
+  });
+
+  // 6 severity
+  const sv = K.severity;
+  if (sv && sv.value != null) {
+    const m = sv.metrics;
+    const total = (sv.byTier || []).reduce((s, t) => s + t.n, 0);
+    const lenient = m.tooLenient >= m.tooHarsh;
+    if (sv.status !== 'pass') F.push({ id: 'severity',
+      kind: sv.status,
+      title: lenient ? 'Serious problems are often scored too kindly' : 'Problems are often scored too harshly',
+      text: `Each kind of problem has an expected score range (for example a severe failure should score under 60). ${Math.round(sv.value * 100)}% of orders landed in their range. ${plural(m.tooLenient, 'order')} scored higher than their problem deserves and ${m.tooHarsh.toLocaleString('en')} scored lower.`,
+      action: lenient ? 'Make the penalties for serious problems larger, so their scores better reflect how bad the experience was.' : 'Reduce the penalties, especially where the airline recovered well.',
+      detail: `In-range rate ${pct(m.inRangeRate)}; mean distance outside range ${m.meanDistanceOutside} pts; severity rank correlation ${m.severityRankCorrelation}; too lenient ${m.tooLenient}, too harsh ${m.tooHarsh} of ${total}.`,
+    });
+  }
+
+  // 2 drift
   const d = K.drift;
   if (d?.metrics?.pairedOrders) {
-    const acc = d.metrics.currentBalancedAccuracy - d.metrics.baselineBalancedAccuracy;
-    F.push({ kind: d.status, title: `Drift vs baseline: mean ${d.metrics.meanDelta > 0 ? '+' : ''}${d.metrics.meanDelta} pts, ${pct(d.metrics.bandChangeRate)} of orders changed band`, text: `PSI ${d.metrics.psi} (${d.metrics.psi < 0.1 ? 'stable' : d.metrics.psi < 0.25 ? 'moderate shift' : 'major shift'}). ${Number.isFinite(acc) ? `Balanced accuracy went from ${pct(d.metrics.baselineBalancedAccuracy)} to ${pct(d.metrics.currentBalancedAccuracy)}, so the change ${acc > 0.005 ? 'improved' : acc < -0.005 ? 'hurt' : 'did not change'} accuracy.` : ''} Largest category shift: ${d.byCategory?.[0]?.key} (${d.byCategory?.[0]?.meanDelta}).` });
+    const m = d.metrics;
+    const acc = m.currentBalancedAccuracy - m.baselineBalancedAccuracy;
+    const base = report.meta.baseline?.name || 'the baseline run';
+    F.push({
+      id: 'drift', kind: d.status,
+      title: m.bandChangeRate < 0.01 ? `Scores are stable compared with ${base}` : `Scores shifted compared with ${base}: ${inTen(m.bandChangeRate)} orders changed rating`,
+      text: `${Math.round(m.bandChangeRate * 1000) / 10}% of orders moved to a different rating (for example from Good to Fair), and ${Math.round(m.verdictFlipRate * 1000) / 10}% switched between "bad experience" and "fine". On average a score moved ${m.meanAbsDelta} points${m.meanDelta ? `, and scores ${m.meanDelta > 0 ? 'rose' : 'fell'} by ${Math.abs(m.meanDelta)} overall` : ''}.${Number.isFinite(acc) ? ` The share the score gets right went from ${Math.round(m.baselineBalancedAccuracy * 1000) / 10}% to ${Math.round(m.currentBalancedAccuracy * 1000) / 10}%.` : ''}`,
+      action: !Number.isFinite(acc) || Math.abs(acc) < 0.005 ? (d.status === 'pass' ? 'No action needed.' : 'The change moves scores without making them more accurate; check that this is intended before adopting it.')
+        : acc > 0 ? `Adopt the change being tested: it made the score more accurate than ${base}.` : `Do not adopt the change being tested as it is: it made the score less accurate than ${base}.`,
+      detail: `Mean Δ ${m.meanDelta} pts, mean |Δ| ${m.meanAbsDelta}, p95 |Δ| ${m.p95AbsDelta}, max ${m.maxAbsDelta}; band changes ${pct(m.bandChangeRate)}; verdict flips ${pct(m.verdictFlipRate)}; PSI ${m.psi}. Largest category shift: ${d.byCategory?.[0]?.key} (${d.byCategory?.[0]?.meanDelta}).`,
+    });
   }
+
+  // 3 repeatability
   const r = K.repeatability;
   if (r?.metrics?.ordersWithRepeats) {
-    const det0 = r.metrics.identicalRate === 1;
-    F.push({ kind: r.status, title: det0 ? 'Scores are identical on every repeat' : `Repeat scores vary by ${r.metrics.meanSd} pts on average`, text: det0 ? `${r.metrics.ordersWithRepeats} orders were each scored ${r.metrics.trialsPerOrder} times with the same result.${String(report.meta.engine).startsWith('offline') ? ' The offline engine is deterministic, so this is expected; run the Claude engine with --trials 3 to measure model repeatability.' : ''}` : `${pct(r.metrics.bandFlipRate)} of orders changed band and ${pct(r.metrics.verdictFlipRate)} changed verdict between repeats. Repeatability coefficient ${r.metrics.repeatabilityCoefficient} pts (95% of repeat differences fall within it).` });
+    const m = r.metrics;
+    const same = m.identicalRate === 1;
+    F.push({
+      id: 'repeatability', kind: r.status,
+      title: same ? 'Scoring the same order again gives the same result' : `Scoring the same order again can give a different result`,
+      text: same ? `Each of ${plural(m.ordersWithRepeats, 'order')} was scored ${m.trialsPerOrder} times and got the same score every time.${offline ? ' This is expected for the free offline scorer, which follows fixed rules; run the evaluation with Claude to check the AI\'s consistency.' : ''}`
+        : `Scores for the same order differed by about ${m.meanSd} points on average. ${Math.round(m.bandFlipRate * 1000) / 10}% of orders changed rating and ${Math.round(m.verdictFlipRate * 1000) / 10}% switched between "bad experience" and "fine" between attempts.`,
+      action: r.status === 'pass' ? 'No action needed.' : 'Customers could get different outcomes by chance. Make the scoring instructions more specific, or score each order more than once and take the middle result.',
+      detail: `Mean SD ${m.meanSd} pts, p95 ${m.p95Sd}; identical ${pct(m.identicalRate)}; band flips ${pct(m.bandFlipRate)}; verdict flips ${pct(m.verdictFlipRate)}; repeatability coefficient ${m.repeatabilityCoefficient} pts; ICC ${m.icc}.`,
+    });
   }
+
+  // 4 consistency
   const c = K.consistency;
   if (c?.byScenario) {
     const wide = c.byScenario.filter((s) => s.sd > (exp.thresholds?.consistency?.warn ?? 8));
-    if (wide.length) F.push({ kind: 'warn', title: `${wide.length} scenarios score inconsistently across their orders`, text: wide.map((s) => `${s.key} (SD ${s.sd}, ${s.min}-${s.max})`).join('; ') + '. The same fault scores differently depending on surrounding events; check which events drive the spread.' });
+    if (wide.length) F.push({ id: 'consistency',
+      kind: 'warn',
+      title: `${plural(wide.length, 'kind')} of problem get very different scores from one customer to the next`,
+      text: `Customers with the same kind of problem can be rated quite differently, depending on what else happened on their booking. For example: ${examples(wide, (s) => `${report.scenarios.find((x) => x.scenarioId === s.key)?.name || s.key} (scores from ${s.min} to ${s.max})`)}.`,
+      action: 'For the kinds of problem with the widest spread of scores, check which other events push the score up or down, and whether that is fair.',
+      detail: wide.map((s) => `${s.key} (SD ${s.sd}, ${s.min}-${s.max})`).join('; ') + '.',
+    });
   }
+
+  // 8 grounding
   const g = K.grounding;
-  if (g?.metrics.unresolvedPaths) F.push({ kind: g.status, title: `${g.metrics.unresolvedPaths} cited evidence paths do not resolve`, text: String(report.meta.engine).startsWith('offline') ? 'The extractor cites evidence paths that are not on the order: a bug in js/extractor.js.' : 'The app drops these before showing the score, but they show the model citing evidence that is not on the order.' });
+  if (g?.metrics) {
+    if (g.metrics.unresolvedPaths) F.push({ id: 'grounding',
+      kind: g.status,
+      title: 'The score sometimes points to evidence that is not in the order',
+      text: `${plural(g.metrics.unresolvedPaths, 'reference')} to the order record could not be found. ${offline ? 'This is a bug in the part of the system that reads the order history.' : 'The app hides these before showing the score, but it means the AI sometimes cites things that are not there.'}`,
+      action: offline ? 'Ask the development team to fix the order reader.' : 'Tighten the scoring instructions to cite only what is in the order.',
+      detail: `${g.metrics.unresolvedPaths} unresolved evidence paths; grounded rate ${pct(g.metrics.groundedRate)}.`,
+    });
+    else if (g.status === 'pass') F.push({
+      kind: 'pass', title: 'Every reason given for a score can be traced back to the order record',
+      text: `All ${g.metrics.evidencePaths?.toLocaleString('en') ?? ''} pieces of evidence the score cites exist in the orders.`, action: 'No action needed.',
+      detail: `Grounded rate ${pct(g.metrics.groundedRate)}; ${g.metrics.evidencePaths} evidence paths.`,
+    });
+  }
+
+  // 9 robustness
   const ro = K.robustness;
-  if (ro?.metrics?.meanAbsDelta > 0) F.push({ kind: ro.status, title: `Irrelevant edits move scores by ${ro.metrics.meanAbsDelta} pts on average`, text: `Worst: ${ro.metrics.worstPerturbation}.${ro.metrics.noiseFloor != null ? ` Expected from run-to-run noise alone: about ${ro.metrics.noiseFloor} pts.` : ''}` });
+  if (ro?.metrics && ro.value != null) {
+    if (ro.metrics.meanAbsDelta > 0) F.push({ id: 'robustness',
+      kind: ro.status,
+      title: 'Details that should not matter can change the score',
+      text: `Changing passenger names, shifting all dates, or renumbering the booking moved scores by ${ro.metrics.meanAbsDelta} points on average. The biggest effect came from: ${({ rename: 'changing names', shift: 'shifting dates', reid: 'renumbering' })[ro.metrics.worstPerturbation] || ro.metrics.worstPerturbation}.`,
+      action: ro.status === 'pass' ? 'No action needed; the effect is small.' : 'Find out why these details matter to the scorer; customers should not be rated differently because of their name or booking number.',
+      detail: `Mean |Δ| ${ro.metrics.meanAbsDelta} pts; worst ${ro.metrics.worstPerturbation}; band flips ${pct(ro.metrics.bandFlipRate)}${ro.metrics.noiseFloor != null ? `; noise floor ${ro.metrics.noiseFloor}` : ''}.`,
+    });
+    else F.push({
+      kind: 'pass', title: 'Names, dates and booking numbers do not affect the score',
+      text: 'Changing passenger names, shifting all dates or renumbering the booking left every score unchanged, as it should.', action: 'No action needed.',
+      detail: `Mean |Δ| 0 across ${(report.meta.perturbations || []).join(', ')}.`,
+    });
+  }
+
+  // 10 operations
+  const op = K.operations;
+  if (op?.metrics?.calls) {
+    const m = op.metrics;
+    F.push({
+      id: 'operations', kind: op.status,
+      title: m.errors ? `${plural(m.errors, 'scoring attempt')} failed for technical reasons` : 'No technical failures',
+      text: `${m.calls.toLocaleString('en')} scoring attempts ran${m.errors ? `, and ${Math.round(m.errorRate * 1000) / 10}% failed even after retrying` : ' without errors'}.${m.costUsd ? ` This run cost about $${m.costUsd.toFixed(2)}, which is about $${Math.round(m.costPer1000OrdersUsd)} per 1,000 orders scored once.` : ' This run had no API cost.'}`,
+      action: op.status === 'pass' ? 'No action needed.' : 'Check the error messages in the Operations section; they are usually rate limits or an invalid key.',
+      detail: `Error rate ${pct(m.errorRate)}; retried ${m.retriedCalls}; latency p50 ${m.latencyP50Ms} ms, p95 ${m.latencyP95Ms} ms; cost $${m.costUsd}${m.judgeCostUsd ? ` + judge $${m.judgeCostUsd}` : ''}.`,
+    });
+  }
+
+  // custom KPIs
   for (const ck of report.kpis.filter((k) => k.custom && k.value != null)) {
     const w = ck.worst?.[0];
-    F.push({ kind: ck.status, title: `${ck.name}: mean ${ck.display} (${pct(ck.metrics.ordersPassing)} of orders at ${ck.metrics.orderPassLine}+)`, text: w ? `Lowest: ${w.orderId} scored ${w.score} — ${w.reason}` : '' });
+    F.push({
+      id: 'custom',
+      kind: ck.status,
+      title: `${ck.name}: rated ${Math.round(ck.value * 100)} out of 100`,
+      text: `An AI reviewer checked every order against "${ck.prompt || ck.question || ck.name}". The average rating was ${Math.round(ck.value * 100)} out of 100 (target ${Math.round((ck.threshold?.pass ?? 0.8) * 100)}).${w ? ` Lowest: order ${w.orderId}, because ${String(w.reason || '').replace(/\.$/, '')}.` : ''}`,
+      action: ck.status === 'pass' ? 'No action needed.' : 'Read the lowest-rated orders in this KPI\'s section to see what is missing.',
+      detail: `Mean ${ck.display}; ${pct(ck.metrics.ordersPassing)} of orders at ${ck.metrics.orderPassLine}+.`,
+    });
   }
-  return F;
+
+  return F.map((f, i) => ({ ...f, i })).sort((x, y) => (KIND_ORDER[x.kind] ?? 2) - (KIND_ORDER[y.kind] ?? 2) || x.i - y.i).map(({ i, ...f }) => f);
+}
+
+/** A short verdict for business readers: overall readiness, what works, what needs attention, next steps. */
+export function businessSummary(report) {
+  const K = Object.fromEntries(report.kpis.map((k) => [k.id, k]));
+  const main = ['accuracy', 'discrimination'].map((id) => K[id]).filter((k) => k && k.value != null);
+  const worst = main.some((k) => k.status === 'fail') ? 'fail' : main.some((k) => k.status === 'warn') ? 'warn' : main.length ? 'pass' : 'not_measured';
+  const verdict = {
+    fail: 'Not ready to rely on yet',
+    warn: 'Usable with care',
+    pass: 'Ready to use',
+    not_measured: 'Readiness not measured',
+  }[worst];
+  const a = K.accuracy?.metrics;
+  const headline = a && K.accuracy.value != null
+    ? `Of ${(a.tp + a.fn).toLocaleString('en')} orders where something went wrong for the customer, the score flagged ${a.tp.toLocaleString('en')} (${inTen(a.recall)}). It also wrongly flagged ${a.fp.toLocaleString('en')} of ${(a.tn + a.fp).toLocaleString('en')} orders that went well (${inTen(1 - a.specificity)}).`
+    : 'These orders have no "went wrong" / "went well" labels, so the report cannot say how often the score is right. It still checks consistency, robustness and evidence. To measure accuracy, upload an index CSV with labels, or label the orders on the Evaluation page.';
+  const F = report.findings || [];
+  const working = F.filter((f) => f.kind === 'pass').map((f) => f.title);
+  const attention = F.filter((f) => f.kind === 'fail' || f.kind === 'warn').map((f) => f.title);
+  // Concrete fixes, most decision-relevant first. The accuracy/discrimination advice ("don't rely on
+  // it yet") is already the verdict, and "missed" repeats "gaps".
+  const PRIORITY = ['drift', 'gaps', 'harsh', 'severity', 'weak', 'repeatability', 'consistency', 'robustness', 'grounding', 'operations', 'custom'];
+  const next = [...new Set(F.filter((f) => (f.kind === 'fail' || f.kind === 'warn') && PRIORITY.includes(f.id) && f.action && !/^No action/.test(f.action))
+    .sort((x, y) => PRIORITY.indexOf(x.id) - PRIORITY.indexOf(y.id)).map((f) => f.action))];
+  return { status: worst, verdict, headline, working, attention: attention.slice(0, 4), next: next.slice(0, 3) };
 }
 
 function groupBy(arr, fn) {

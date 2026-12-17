@@ -102,6 +102,18 @@ node eval/report.mjs --run eval/runs/opus-5-5-high.json --baseline eval/runs/off
   * The 100-item memory adds about 7,500 input tokens per call.
   * The report shows the real token counts and spend.
 
+## Reading the report
+
+The report opens with a **summary for business readers**:
+* A verdict: not ready to rely on yet, usable with care, or ready to use.
+* One sentence on how many bad experiences the score catches and how many good orders it wrongly flags.
+* What needs attention, the recommended next steps, and what works well.
+* A short glossary of the terms used.
+
+The **Findings** follow in plain language, problems first. Each finding says what it means and what
+to do, and keeps the statistics under "Technical detail". The KPI sections below hold the full
+numbers and charts for analysts.
+
 ## The 10 KPIs
 
 | # | KPI | Main metric (pass / warn) | Also reported |
