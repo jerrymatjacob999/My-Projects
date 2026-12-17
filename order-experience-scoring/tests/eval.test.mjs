@@ -350,3 +350,27 @@ test('a strategy exported from the Evaluation page works as CLI expectations', a
   assert.equal(e.customKpis.length, 2); assert.equal(e.decisionThreshold, EXP.decisionThreshold);
   assert.equal(expectationsFrom(EXP), EXP, 'a plain expectations file passes through');
 });
+
+test('findings and the summary are in plain language, with the statistics kept as detail', async () => {
+  const ds = await openDataset(tmpDataset());
+  const engine = makeEngine({ engine: 'offline' });
+  const run = await runEval({ dataset: ds, rows: ds.index, engine, trials: 2, perturb: ['rename'] });
+  const report = computeReport(run, { expectations: EXP });
+  const acc = report.findings.find((f) => f.id === 'accuracy');
+  assert.match(acc.title, /catches .* bad experiences/);
+  assert.ok(!/recall|specificity|AUC|balanced accuracy/i.test(acc.title + acc.text), 'no statistics jargon in the plain text');
+  assert.match(acc.detail, /recall .*specificity/, 'the statistics are kept as technical detail');
+  assert.ok(report.findings.every((f) => f.title && f.text && f.action && f.detail));
+  const order = { fail: 0, warn: 1, not_measured: 2, pass: 3 };
+  assert.ok(report.findings.every((f, i, a) => !i || order[a[i - 1].kind] <= order[f.kind]), 'problems come before what works');
+  assert.ok(['Not ready to rely on yet', 'Usable with care', 'Ready to use'].includes(report.summary.verdict));
+  assert.ok(report.summary.next.every((x) => !/\b(above|below)\b/.test(x)), 'next steps make sense on their own');
+  const html = renderHtml(report);
+  assert.ok(html.includes('id="summary"') && html.includes('What to do:') && html.includes('Technical detail'));
+  assert.ok(!/\bNaN\b|undefined/.test(html));
+
+  const unlabelled = computeReport({ ...run, orders: run.orders.map((o) => ({ ...o, label: 'UNLABELED', scenarioId: '' })) }, { expectations: EXP });
+  assert.equal(unlabelled.summary.verdict, 'Readiness not measured');
+  assert.match(unlabelled.summary.headline, /no "went wrong" \/ "went well" labels/);
+  assert.ok(!/\bNaN\b|undefined/.test(renderHtml(unlabelled) + renderMarkdown(unlabelled)));
+});
