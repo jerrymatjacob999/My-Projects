@@ -112,9 +112,9 @@
   "B8": {
    "tier": "severe",
    "signals": [
-    "REBOOKED"
+    "REBOOKED",
+    "CARE_MISSING"
    ],
-   "gap": "Overnight or unsociable rebooking without care",
    "pairedControl": "N13"
   },
   "C1": {
@@ -137,7 +137,6 @@
    "signals": [
     "ANCILLARY_FAILED"
    ],
-   "gap": "Special assistance dropped or unconfirmed",
    "pairedControl": "N15"
   },
   "C4": {
@@ -192,7 +191,6 @@
    "signals": [
     "ANCILLARY_FAILED"
    ],
-   "gap": "Service detached from any live segment",
    "pairedControl": "N15"
   },
   "D6": {
@@ -204,7 +202,8 @@
   "E1": {
    "tier": "major",
    "signals": [
-    "REFUND"
+    "REFUND",
+    "REFUND_OVERDUE"
    ],
    "pairedControl": "N03"
   },
@@ -213,15 +212,14 @@
    "signals": [
     "REFUND"
    ],
-   "gap": "Refund amount below entitlement",
    "pairedControl": "N14"
   },
   "E3": {
    "tier": "major",
    "signals": [
-    "PAYMENT_DUE"
+    "PAYMENT_DUE",
+    "CHANGE_FEE_CHARGED"
    ],
-   "gap": "Fee charged that the waiver covers",
    "pairedControl": "N04"
   },
   "E4": {
@@ -258,9 +256,9 @@
   "E8": {
    "tier": "major",
    "signals": [
-    "PAYMENT_DUE"
+    "PAYMENT_DUE",
+    "CHANGE_FEE_CHARGED"
    ],
-   "gap": "Involuntary change repriced as voluntary",
    "pairedControl": "N07"
   },
   "F1": {
@@ -328,8 +326,9 @@
   },
   "H5": {
    "tier": "severe",
-   "signals": [],
-   "gap": "Duty of care not provided",
+   "signals": [
+    "CARE_MISSING"
+   ],
    "pairedControl": "N13"
   },
   "N01": {
