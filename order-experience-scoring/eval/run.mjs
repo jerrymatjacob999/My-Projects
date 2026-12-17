@@ -36,6 +36,7 @@ import { runEval } from './lib/runner.mjs';
 import { PERTURBATIONS } from './lib/perturb.mjs';
 import { expectationsFrom } from './lib/kpis.mjs';
 import { extractTimeline } from '../js/extractor.js';
+import { scoreHeuristic } from '../js/heuristic.js';
 import { scoringSystemPrompt, scoringUserMessage, SCORE_TOOL } from '../js/llm.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -90,7 +91,7 @@ export async function estimate({ dataset, rows, args, memory }) {
   const chars = await Promise.all(probe.map(async (row) => {
     const { history } = stripLeakage(await dataset.load(row));
     const timeline = extractTimeline(history);
-    return (args.systemPrompt || scoringSystemPrompt(80)).length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: memory.filter((m) => m.status === 'active'), previous: null, baseline: 80 }).length;
+    return (args.systemPrompt || scoringSystemPrompt(80)).length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: memory.filter((m) => m.status === 'active'), previous: null, baseline: 80, reference: scoreHeuristic(timeline, memory.filter((m) => m.status === 'active')).events }).length;
   }));
   const inputTokens = Math.round(chars.reduce((s, c) => s + c, 0) / chars.length / 3.2);
   return estimateRun({ engine: args.engine, model: args.model, effort: args.effort, judgeModel: args.judgeModel, orders: rows.length, trials: args.trials, perturbCount: args.perturb.length, judge: args.judge === 'anthropic', inputTokens, customKpis: args.customKpiCount || 0 });

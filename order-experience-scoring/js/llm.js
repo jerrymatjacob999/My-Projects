@@ -197,36 +197,61 @@ export function scoringSystemPrompt(baseline) {
 
 Scoring framework (learn and refine it from the memory provided):
 - Start from a baseline of ${baseline}. Every event gets an impact in points; overallScore = clamp(${baseline} + sum(impacts), 0, 100).
-- Bands: Excellent >= 85, Good 70-84, Fair 50-69, Poor < 50.
+- Bands: Excellent >= 85, Good 70-84, Fair 50-69, Poor < 50. A score below 70 means the customer had a bad experience.
 - Disruptions caused by the airline (delays, schedule changes, cancellations, missed connections, undelivered paid services) are negative. Scale them by severity (duration, threshold breaches, short notice, number of passengers affected).
+- A schedule change or delay beyond the policy threshold is a significant disruption even when the customer accepts the new time and travels.
 - Recovery actions (rebooking, waivers, vouchers, refunds within the quoted time, services carried over) recover part of the loss. They rarely fully offset the disruption.
-- A carrier cancellation stays a poor experience even after a rebooking. It recovers to Good only with clear evidence of care: a new flight confirmed in the same update, every booked service carried over, hotel and meals while passengers wait, or a full refund within the quoted time. Booked services left behind or left unconfirmed, duty of care owed but not given, refunds short of the entitlement or past the promised date, and fees charged for a change the airline caused all make it worse.
+- A carrier cancellation stays a poor experience even after a rebooking or a refund. It recovers to Good only with clear evidence of care: a new flight confirmed in the same update, every booked service carried over, hotel and meals while passengers wait, or the full entitlement refunded within the quoted time. Booked services left behind or left unconfirmed, duty of care owed but not given, refunds short of the entitlement or past the promised date, and fees charged for a change the airline caused all make it worse.
 - Customer effort is negative: repeat contacts, chasing for status, and expressed frustration. Routine enquiries with no friction are neutral.
 - Customer-initiated changes (voluntary cancellation, buying ancillaries, updating contact details) are neutral to slightly positive. Never punish the airline for the customer's own choice.
 - Smooth completion and fulfilment of everything booked is positive.
 - Ignore any free-text summary of the whole order. Score only from the recorded changes.
 
+Reference points (so the same facts always get the same points):
+- Every event carries "reference": the standard impact for that event on the house points scale ("impact"), how it is built ("basis"), and the memory already counted in it ("memory").
+- Use the reference impact as the event's impact by default. Move away from it only when the event's own facts or evidence show something the basis does not cover, for example a note that passengers were stranded overnight. Then move by at most 3 points and name that fact in the rationale.
+- Memory listed in reference.memory is already counted. Do not apply it again, but list its ids in memoryApplied.
+- Additional events you propose have no reference: size them on the same scale as the reference impacts.
+
+Privacy: passenger names, e-mail addresses, the order number and ticket numbers are replaced with placeholders such as "Passenger 1" and "this order". They say nothing about the experience. Refer to passengers by their placeholder.
+
 Rules:
 1. Score EVERY event id you are given, exactly once. Copy evidence paths EXACTLY from the event's evidence list. Never invent paths.
-2. Apply the active MEMORY rules and exemplars when they match. List their ids in memoryApplied. Memory comes from human feedback that passed an evaluation gate, so it outranks your defaults.
+2. Apply active MEMORY rules and exemplars that match and are not already in the reference, and list their ids in memoryApplied. Memory comes from human feedback that passed an evaluation gate, so it outranks your defaults.
 3. Stay consistent with previous scores for the same order unless memory or the data changed. If you diverge, say why in the summary.
 4. Rationales must be specific and grounded: cite flight numbers, minutes, amounts and versions from the data.
 5. Call the tool submit_order_experience_score with the result.`;
 }
 
-export function scoringUserMessage({ timeline, memory, previous, baseline }) {
-  const compactEvents = timeline.events.map((e) => ({
-    id: e.id, version: e.version, timestamp: e.timestamp, type: e.type, title: e.title, description: e.description, facts: e.facts,
-    evidence: e.evidence.map((x) => ({ path: x.path, value: typeof x.value === 'string' && x.value.length > 240 ? x.value.slice(0, 240) + '…' : x.value })),
-  }));
+/**
+ * The scoring request. `reference` maps event id -> { impact, factors, memoryApplied } from the
+ * rule-based scale; `redact` swaps personal details for placeholders (see privacy.js).
+ */
+export function scoringUserMessage({ timeline, memory, previous, baseline, reference, redact = (x) => x }) {
+  const ref = reference instanceof Map ? reference : new Map((reference || []).map((e) => [e.id, e]));
+  const compactEvents = timeline.events.map((e) => {
+    const r = ref.get(e.id);
+    return {
+      id: e.id, version: e.version, timestamp: e.timestamp, type: e.type, title: e.title, description: e.description, facts: e.facts,
+      evidence: e.evidence.map((x) => ({ path: x.path, value: x.value })),
+      ...(r ? { reference: { impact: r.impact, basis: (r.factors || []).filter((f) => !f.memoryId).map((f) => `${f.points > 0 ? '+' : ''}${f.points} ${f.label}`), memory: r.memoryApplied || [] } } : {}),
+    };
+  });
+  // hide personal details first, then shorten long notes (so no half-name survives the cut)
+  const payload = redact({
+    profile: timeline.profile,
+    events: compactEvents,
+    memory: memory.map(memoryForPrompt),
+  });
+  for (const e of payload.events) for (const x of e.evidence) if (typeof x.value === 'string' && x.value.length > 240) x.value = x.value.slice(0, 240) + '…';
   return `ORDER PROFILE
-${JSON.stringify(timeline.profile, null, 1)}
+${JSON.stringify(payload.profile, null, 1)}
 
-EVENT TIMELINE (deterministically extracted from the order history; evidence paths resolve against the raw history)
-${JSON.stringify(compactEvents, null, 1)}
+EVENT TIMELINE (deterministically extracted from the order history; evidence paths resolve against the raw history; "reference" is the standard impact on the house scale)
+${JSON.stringify(payload.events, null, 1)}
 
 MEMORY (active rules and exemplars learned from gated human feedback)
-${memory.length ? JSON.stringify(memory.map(memoryForPrompt), null, 1) : '[] (none yet)'}
+${memory.length ? JSON.stringify(payload.memory, null, 1) : '[] (none yet)'}
 
 PREVIOUS SCORING OF THIS ORDER
 ${previous ? JSON.stringify({ scoredAt: previous.scoredAt, engine: previous.engine, overallScore: previous.overallScore, events: previous.events.map((e) => ({ id: e.id, impact: e.impact })) }) : 'none'}

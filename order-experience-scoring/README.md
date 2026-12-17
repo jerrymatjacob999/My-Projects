@@ -118,6 +118,14 @@ tab shows it only as a reference to compare against.
 - **Frontier model**: receives the order profile, the event timeline with evidence, the active
   memory and its own previous score for the order. It returns an impact, rationale, cited paths
   and the memory ids it applied for each event. It may also propose events the extractor missed.
+  - **Reference points**: each event comes with its standard impact from the offline points scale
+    (matching memory rules already counted). Claude uses it by default and moves at most 3 points,
+    naming the fact that justifies the move. The same facts therefore get the same points from one
+    run to the next, and memory rules such as "an extra 2 points" always add to the same base.
+  - **Privacy**: passenger names, e-mail addresses, the order number and ticket numbers are replaced
+    with placeholders ("Passenger 1", "this order") before anything is sent (`js/privacy.js`), and
+    swapped back in Claude's explanations. Two customers with the same experience get the same
+    input, whatever their name or booking number.
   The app then **verifies** the output:
   - Cited paths that don't exist are dropped and flagged.
   - Proposed events without valid evidence are rejected.
@@ -214,6 +222,7 @@ js/extractor.js              order history → evidence-backed event timeline
 js/heuristic.js              offline scoring engine + memory application
 js/llm.js                    Claude / OpenAI-compatible providers, prompts, tool schemas
 js/scorer.js                 orchestration + grounding / consistency checks on model output
+js/privacy.js                hides names, e-mails, order and ticket numbers from the model
 js/gate.js                   feedback & eval gate
 js/memory.js                 memory, feedback log, previous runs (localStorage / in-memory)
 js/trace.js                  traceability Q&A

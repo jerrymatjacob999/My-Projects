@@ -89,6 +89,7 @@
         <label>N <input id="sampleN" type="number" min="1" step="1" /></label>
         <label>Decision threshold <span class="muted">(score &lt; this = failure)</span><input id="threshold" type="number" min="1" max="100" step="1" /></label>
       </div>
+      <p id="thresholdWarn" class="threshold-warn" hidden></p>
       <fieldset class="checks"><legend>Robustness edits <span class="muted">(each re-scores every order once; the score should not move)</span></legend>
         <label class="check"><input type="checkbox" name="perturb" value="rename" /> Change passenger names</label>
         <label class="check"><input type="checkbox" name="perturb" value="shift" /> Shift all dates by 17 days</label>

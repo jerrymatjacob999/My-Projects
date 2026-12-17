@@ -9,6 +9,7 @@ import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
 import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { extractTimeline } from './extractor.js';
+import { scoreHeuristic } from './heuristic.js';
 import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL } from './llm.js';
 
 const $ = (s) => document.querySelector(s);
@@ -285,6 +286,11 @@ function syncEnabled() {
   $('#scoringPrompt').disabled = !claude;
   $('#sampleN').disabled = $('#sampleMode').value === 'all';
   $('#judgeModel').disabled = !$('#judge').checked;
+  // the scorer is calibrated so a bad experience scores below 70 (the Good band starts there)
+  const th = Number($('#threshold').value) || 70;
+  const warn = $('#thresholdWarn');
+  warn.hidden = th === 70;
+  if (th !== 70) warn.textContent = `The scorer is calibrated so a bad experience scores below 70. At ${th}, ${th < 70 ? 'orders scoring ' + th + '–69 count as good, so real failures are missed' : 'orders scoring 70–' + (th - 1) + ' count as bad, so you get more false alarms'}. Use 70 unless you have a reason to change it.`;
 }
 
 $('#stepEngine').addEventListener('change', async (e) => {
@@ -300,7 +306,7 @@ $('#stepStrategy').addEventListener('change', (e) => {
   if (e.target.id === 'baseline' && e.target.value === '__upload') { $('#baselineFile').click(); return; }
   readStrategyForm(); syncEnabled(); updatePlan();
 });
-$('#stepStrategy').addEventListener('input', (e) => { if (['trials', 'sampleN', 'budget'].includes(e.target.id)) { readStrategyForm(); updatePlan(); } });
+$('#stepStrategy').addEventListener('input', (e) => { if (['trials', 'sampleN', 'budget'].includes(e.target.id)) { readStrategyForm(); updatePlan(); } if (e.target.id === 'threshold') syncEnabled(); });
 $('#resetScoringPrompt').addEventListener('click', () => { $('#scoringPrompt').value = DEFAULT_PROMPT; readStrategyForm(); S.tokenProbe.tokens = null; updatePlan(); });
 $('#resetJudgePrompt').addEventListener('click', () => { $('#judgePrompt').value = DEFAULT_JUDGE_SYSTEM; readStrategyForm(); });
 $('#baselineFile').addEventListener('change', async (e) => {
@@ -457,7 +463,8 @@ async function measureTokens(rows) {
   for (const r of probe) {
     try {
       const { history } = stripLeakage(await S.dataset.load(r));
-      total += prompt.length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline: extractTimeline(history), memory: active, previous: null, baseline: 80 }).length; n++;
+      const timeline = extractTimeline(history);
+      total += prompt.length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: active, previous: null, baseline: 80, reference: scoreHeuristic(timeline, active).events }).length; n++;
     } catch { /* skip unreadable */ }
   }
   return n ? Math.round(total / n / 3.2) : 3000;
