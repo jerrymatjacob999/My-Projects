@@ -161,20 +161,22 @@ export function convertChangeLog(src) {
       entityId: segProd.get(id), entityType: 'PRODUCT', productType: 'FLIGHT', productCategory: 'OW', productSubType: 'SEGMENT', name: 'SEGMENT',
       productAttributes: {
         categorySpecificAttributes: {
-          dep: { scheduledDateTime: iso(at('scheduledDeparture')), locationCode: s.origin },
-          arrival: { scheduledDateTime: iso(at('scheduledArrival')), locationCode: s.destination },
+          dep: { scheduledDateTime: at('scheduledDeparture'), locationCode: s.origin },
+          arrival: { scheduledDateTime: at('scheduledArrival'), locationCode: s.destination },
         },
         productSpecificAttributes: {
           marketingCarrierInfo: { carrierCode: s.marketingCarrier, marketingCarrierNumberText: s.marketingFlightNumber },
           operatingCarrierInfo: { carrierCode: at('operatingCarrier'), operatingCarrierNumberText: at('operatingFlightNumber') },
           flightSegmentID: id,
-          ...(s.equipment ? { datedOperatingLeg: [{ carrierType: { carrierTypeCode: at('equipment.aircraftCode'), carrierTypeName: s.equipment.name } }] } : {}),
+          ...(s.equipment ? { datedOperatingLeg: [{ carrierType: { carrierTypeCode: at('equipment.aircraftCode'), carrierTypeName: s.equipment.name, ...(s.equipment.cabins ? { cabins: s.equipment.cabins.map((c) => ({ cabin: c.cabin, seatType: c.seatType ?? null })) } : {}) } }] } : {}),
         },
       },
       productRelationships: [],
       ...extra,
     };
   };
+  // the kind of seat a seat product promises, when its code or description names one
+  const seatTypeOf = (it) => { const t = `${it.serviceCode || ''} ${it.description || ''}`; return /LFLT|lie[- ]?flat|flat[- ]?bed/i.test(t) ? 'LIE_FLAT' : /\bsuite\b/i.test(t) ? 'SUITE' : null; };
   const serviceProduct = (itemId) => {
     const it = itemOf(itemId);
     const parentSeg = (it.segmentRefs || [])[0];
@@ -185,7 +187,7 @@ export function convertChangeLog(src) {
       productSubType: it.serviceCode || it.type, name: it.serviceCode || it.type,
       productAttributes: { productSpecificAttributes: { descText: [it.description || it.type], ...(it.seat ? { seatNumber: it.seat } : {}) } },
       productRelationships: parentSeg && segProd.has(parentSeg) ? [{ productRefIds: [segProd.get(parentSeg)], relationshipType: 'PARENT' }] : [],
-      attributeExtensions: { entitlementSource: it.entitlementSource || null, fulfilledBy: it.fulfilledBy || null, sourceOrderItemId: itemId },
+      attributeExtensions: { entitlementSource: it.entitlementSource || null, fulfilledBy: it.fulfilledBy || null, sourceOrderItemId: itemId, ...(it.orderRef && it.orderRef !== o.orderId ? { externalOrderRef: it.orderRef } : {}), ...(seatTypeOf(it) ? { requiredSeatType: seatTypeOf(it) } : {}) },
     };
   };
   const svcStatus = (itemId, gi) => {
@@ -212,6 +214,63 @@ export function convertChangeLog(src) {
     const paid = pays.filter(isPaid).reduce((s, p) => s + (p.amount?.amount || 0), 0);
     return [{ entityId: 1, entityType: 'ORDER_BALANCE', totalOwed: +owed.toFixed(2), totalPaid: +paid.toFixed(2), outstandingBalanceAmount: +Math.max(0, owed - paid).toFixed(2), owedCurrency: o.currency || pays[0]?.amount?.currency || '' }];
   };
+
+  // ---------- operational records (entity lists the extractor reads) ----------
+  const money = (m) => (m ? { amount: m.amount ?? 0, currencyCode: m.currency || m.currencyCode || '' } : null);
+  const safeId = (x) => String(x).replace(/[.[\]#\s]/g, '_');
+  const PAYMENT_PURPOSE = { ORDER: 'ORDER_PAYMENT', BOOKING: 'ORDER_PAYMENT' };
+  const COUPON_STATUS = { OPEN_FOR_USE: 'OPEN' };
+  // production statuses: SETTLED, DECLINED, AUTHORIZATION_EXPIRED, SETTLEMENT_FAILED, VOIDED
+  const paymentStatusOf = (r) => {
+    const auth = r.authorisation?.status;
+    if (auth === 'DECLINED' || r.status === 'DECLINED') return 'DECLINED';
+    if (auth === 'EXPIRED') return 'AUTHORIZATION_EXPIRED';
+    return { CAPTURED: 'SETTLED', AUTHORISED: 'AUTHORIZED' }[r.status] || r.status || null;
+  };
+  const REC = [
+    // payments and tickets use the production order's own lists and field names
+    ['paymentFunctions', 'PAYMENT', (r) => r.paymentId, (r) => ({ entityType: 'PAYMENT', relationships: [], attributeExtensions: { authorisationStatus: r.authorisation?.status || null, gatewayResponse: r.gatewayResponse || null, retryOfPaymentId: r.retryOf ? safeId(r.retryOf) : null, orderItemRef: r.orderItemRef || null }, paymentPurpose: PAYMENT_PURPOSE[r.purpose] || r.purpose || null, paymentMethodType: r.method || null, paymentAmount: money(r.amount), paymentStatus: paymentStatusOf(r) })],
+    ['tickets', 'TICKET', (r) => r.documentNumber, (r) => ({ entityType: 'TICKET', relationships: [{ entityRefType: 'INDIVIDUAL', entityRefIds: [paxNo.get(r.paxRef) ?? null] }], attributeExtensions: null, ticketNumber: r.documentNumber, issueDateTime: r.issuedAt || null, ticketStatus: r.status || null, coupons: (r.coupons || []).map((c) => ({ couponNumber: c.couponNumber, flightSegmentID: c.segmentRef ?? null, flightNumber: c.flight || null, couponStatus: COUPON_STATUS[c.status] || c.status || null })) })],
+    ['tickets', 'EMD', (r) => r.documentNumber, (r) => ({ entityType: 'TICKET', relationships: [{ entityRefType: 'INDIVIDUAL', entityRefIds: [paxNo.get(r.paxRef) ?? null] }], attributeExtensions: { documentType: 'EMD' }, ticketNumber: r.documentNumber, issueDateTime: r.issuedAt || null, ticketStatus: r.status || null, coupons: [] })],
+    ['boardingStatuses', 'BOARDING_STATUS', (r) => `${r.paxRef}/${r.segmentRef}`, (r) => ({ entityType: 'BOARDING_STATUS', individualId: paxNo.get(r.paxRef) ?? null, segmentProductId: segProd.get(r.segmentRef) ?? null, checkedInInd: !!r.checkedIn, boardingOutcome: r.boardingOutcome || null, reason: r.reason || null })],
+    ['partnerMessages', 'PARTNER_MESSAGE', (r) => r.messageId, (r) => ({ entityType: 'PARTNER_MESSAGE', partner: r.partner || null, direction: r.direction || null, messageType: r.type || null, messageStatus: r.status || null, processingStatus: r.processingStatus || null, attempts: r.attempts ?? null, lastError: r.lastError || r.processingError || null, response: r.response || null, escalatedInd: r.escalated ?? null, sentAt: r.firstSentAt || r.sentAt || r.receivedAt || null, lastAttemptAt: r.lastAttemptAt || null })],
+    ['notifications', 'NOTIFICATION', (r) => r.notificationId, (r) => ({ entityType: 'NOTIFICATION', trigger: r.trigger || null, channel: r.channel || null, deliveryStatus: r.deliveryStatus || null, error: r.error || null, sentAt: r.sentAt || null })],
+    ['servicingCases', 'SERVICING_CASE', (r) => r.caseId, (r) => ({ entityType: 'SERVICING_CASE', channel: r.channel || null, category: r.category || null, caseStatus: r.status || null, priority: r.priority || null, queue: r.queue || null, assignedTo: r.assignedTo ?? r.agentId ?? null, createdBy: r.createdBy || null, targetResponseMinutes: r.targetResponseMinutes ?? null, openedAt: r.openedAt || null, closedAt: r.closedAt || null, commitments: (r.commitments || []).map((m) => ({ commitmentType: m.type || null, madeAt: m.madeAt || null, dueAt: m.dueAt || null, commitmentStatus: m.status || null })) })],
+    ['exceptions', 'EXCEPTION', (r) => r.exceptionId, (r) => ({ entityType: 'EXCEPTION', exceptionType: r.type || null, exceptionStatus: r.status || null, queue: r.queue || null, assignedTo: r.assignedTo ?? null, raisedAt: r.raisedAt || null })],
+    ['transactions', 'TRANSACTION', (r) => r.transactionId, (r) => ({ entityType: 'TRANSACTION', transactionType: r.type || null, transactionStatus: r.status || null, startedAt: r.startedAt || null, steps: (r.steps || []).map((x) => ({ step: x.step, stepStatus: x.status, error: x.error || null })), rollbackStatus: r.rollback || null, retryScheduledInd: r.retryScheduled ?? null })],
+  ];
+  const emitted = new Map(); // `${list}/${entityId}` -> JSON last emitted
+  /** Records as they stood after group gi, only those new or changed since last emitted. */
+  const records = (gi, { all = false } = {}) => {
+    const out = {};
+    for (const [list, entity, idOf, map] of REC) {
+      for (const r of finals[entity] || []) {
+        const id = idOf(r);
+        const hasAdd = changes.some((c) => c.action === 'ADD' && c.entity === entity && String(c.entityId) === String(id));
+        if (hasAdd ? addedIn(entity, id) > gi : !all) continue;
+        const rec = { entityId: safeId(id), ...map(recordAt(entity, id, gi)) };
+        // a payment whose log records only its authorisation was not settled while that was pending
+        if (entity === 'PAYMENT' && /PENDING|REQUESTED/.test(rec.attributeExtensions.authorisationStatus || '') && !changes.some((c) => c.entity === 'PAYMENT' && String(c.entityId) === String(id) && c.field === 'status')) rec.paymentStatus = 'PENDING';
+        const key = `${list}/${rec.entityId}`;
+        const json = JSON.stringify(rec);
+        if (emitted.get(key) === json) continue;
+        emitted.set(key, json);
+        (out[list] = out[list] || []).push(rec);
+      }
+    }
+    return out;
+  };
+  /** Fare conditions of each passenger's flight item after group gi. */
+  const fareConditions = (gi) => {
+    const out = new Map();
+    for (const it of finals.ORDER_ITEM.filter(isFlightItem)) {
+      const at = (f) => valueAt('ORDER_ITEM', it.orderItemId, f, gi, getPath(it, f));
+      const fc = { cabin: at('cabin') ?? null, rbd: at('rbd') ?? null, fareBrand: at('fare.brand') ?? null, fareBasis: at('fare.fareBasis') ?? null, refundableInd: at('fare.refundable') ?? null, changeFeeAmount: at('fare.changeFee.amount') ?? null, baggagePieces: at('fare.baggageAllowance.pieces') ?? null, seat: at('seat') ?? null };
+      for (const p of it.paxRefs || []) out.set(paxNo.get(p), fc);
+    }
+    return out;
+  };
+  let prevFare = new Map();
 
   // ---------- readable text for the notes ----------
   const recordText = (entity, id, gi) => {
@@ -262,7 +321,8 @@ export function convertChangeLog(src) {
       const segsNow = segIds.filter((id) => addedIn('SEGMENT', id) === 0 || !changes.some((c) => c.action === 'ADD' && c.entity === 'SEGMENT' && c.entityId === id));
       const products = segsNow.map((id) => segmentProduct(id, 0));
       const itemsNow = itemIds.filter((id) => addedIn('ORDER_ITEM', id) === 0 && deletedIn('ORDER_ITEM', id) > 0);
-      const orderItems = pax.map((p) => ({ entityId: paxNo.get(p.paxId), entityType: 'ORDER_ITEM', orderItemStatus: 'ACTIVE', serviceItems: [] }));
+      prevFare = fareConditions(0);
+      const orderItems = pax.map((p) => ({ entityId: paxNo.get(p.paxId), entityType: 'ORDER_ITEM', orderItemStatus: 'ACTIVE', ...(prevFare.get(paxNo.get(p.paxId)) ? { attributeExtensions: { fareConditions: prevFare.get(paxNo.get(p.paxId)) } } : {}), serviceItems: [] }));
       for (const id of itemsNow) {
         const it = itemOf(id);
         if (isFlightItem(it)) {
@@ -287,7 +347,9 @@ export function convertChangeLog(src) {
         createdInfo: { entityType: 'AUDIT_INFO', userId: g.initiatorId || null, channelCode: o.bookingChannel || null, dateTime: g.ts },
         lastModifiedInfo: { entityType: 'AUDIT_INFO', dateTime: g.ts },
         individuals: pax.map((p) => ({ entityId: paxNo.get(p.paxId), entityType: 'INDIVIDUAL', individualTypeCode: p.ptc || 'ADT', givenName: p.givenName, surname: p.surname, ...(p.nationality ? { citizenshipCountryCode: p.nationality } : {}) })),
-        contacts, products, orderItems, orderBalances: prevBal, orderNotes: notes,
+        contacts, products, orderItems, orderBalances: prevBal, ...records(0),
+        ...((o.connections || []).length ? { connections: o.connections.map((c, i) => ({ entityId: `CX${i + 1}`, entityType: 'CONNECTION', fromSegmentProductId: segProd.get(c.fromSegment) ?? null, toSegmentProductId: segProd.get(c.toSegment) ?? null, airport: c.airport || null, scheduledConnectionMinutes: c.scheduledConnectionMinutes ?? null, minimumConnectionMinutes: c.minimumConnectionMinutes ?? null })) } : {}),
+        orderNotes: notes,
         attributeExtensions: { bookingReference: o.bookingReference || null, convertedFromChangeLog: true },
       };
       versions.push({ orderVersionNumber: 1, changeOperation: [{ changeTypeCode: 'CREATE', new: { order } }] });
@@ -315,10 +377,27 @@ export function convertChangeLog(src) {
         if (c.field === 'scheduledDeparture' && c.oldValue && c.newValue) {
           p.attributeExtensions = { ...(p.attributeExtensions || {}), scheduleChangeInd: true, delayMinutes: Math.round((Date.parse(c.newValue) - Date.parse(c.oldValue)) / 60000), changeReasonCode: g.reasonCode || null };
         }
-      } else if (c.field === 'estimatedDeparture' && c.newValue) {
-        const sched = valueAt('SEGMENT', id, 'scheduledDeparture', g.gi, segOf(id).scheduledDeparture);
-        const mins = sched ? Math.round((Date.parse(c.newValue) - Date.parse(sched)) / 60000) : null;
-        if (mins != null && mins > 0) Object.assign(prod(segProd.get(id)), { attributeExtensions: { delayInd: true, delayMinutes: mins, ...(segOf(id).delayReason ? { delayReasonCode: segOf(id).delayReason } : {}) } });
+      } else if (/^equipment\.aircraftCode$|^operatingCarrier$|^operatingFlightNumber$/.test(c.field)) {
+        const p = prod(segProd.get(id));
+        const full = segmentProduct(id, g.gi);
+        p.productAttributes = { ...(p.productAttributes || {}), productSpecificAttributes: full.productAttributes.productSpecificAttributes };
+        const ext = p.attributeExtensions || (p.attributeExtensions = {});
+        if (c.field === 'equipment.aircraftCode') Object.assign(ext, { equipmentChangeInd: true, previousAircraftCode: c.oldValue ?? null, aircraftCode: c.newValue ?? null });
+        else Object.assign(ext, { operatingCarrierChangeInd: true, ...(c.field === 'operatingCarrier' ? { previousOperatingCarrier: c.oldValue ?? null, operatingCarrier: c.newValue ?? null } : {}) });
+      } else if (/^(actual|estimated)(Departure|Arrival)$/.test(c.field) && c.newValue) {
+        const p = prod(segProd.get(id));
+        const side = /Departure/.test(c.field) ? 'dep' : 'arrival';
+        const key = /^actual/.test(c.field) ? 'actualDateTime' : 'estimatedDateTime';
+        const csa = ((p.productAttributes = p.productAttributes || {}).categorySpecificAttributes = p.productAttributes.categorySpecificAttributes || {});
+        csa[side] = { ...(csa[side] || {}), [key]: c.newValue };
+        if (c.field === 'estimatedDeparture') {
+          const sched = valueAt('SEGMENT', id, 'scheduledDeparture', g.gi, segOf(id).scheduledDeparture);
+          const mins = sched ? Math.round((Date.parse(c.newValue) - Date.parse(sched)) / 60000) : null;
+          if (mins != null && mins > 0) p.attributeExtensions = { ...(p.attributeExtensions || {}), delayInd: true, delayMinutes: mins, ...(segOf(id).delayReason ? { delayReasonCode: segOf(id).delayReason } : {}) };
+        }
+      } else if (c.field === 'operatingCarrierRecord.fqtvStatus') {
+        const p = prod(segProd.get(id));
+        p.attributeExtensions = { ...(p.attributeExtensions || {}), fqtvStatus: c.newValue ?? null };
       }
     }
 
@@ -376,10 +455,12 @@ export function convertChangeLog(src) {
       const r = recordAt('REFUND', c.entityId, g.gi) || {};
       const id = nextProduct++;
       const days = Number(String(r.commitmentBasis || '').match(/(\d+)/)?.[1]);
+      // after a carrier cancellation the passenger is owed everything paid (fare and paid extras)
+      const entitled = /CANCEL/.test(r.reason || '') ? finals.PAYMENT.filter((x) => !x.retryOf && addedIn('PAYMENT', x.paymentId) <= g.gi && PAID.has(valueAt('PAYMENT', x.paymentId, 'status', g.gi, x.status)) && !FEE_PURPOSE.test(x.purpose || '')).reduce((sum, x) => sum + (x.amount?.amount || 0), 0) : null;
       products.set(id, { entityId: id, entityType: 'PRODUCT', productType: 'SERVICE', productCategory: 'COMPENSATION', productSubType: 'CASH_REFUND', name: 'CASH_REFUND', productAttributes: { categorySpecificAttributes: { compensationReasonCode: r.reason || null }, productSpecificAttributes: { descText: [`Refund ${c.entityId}`] } } });
       const p0 = pax[0]?.paxId;
       Object.assign(si(paxNo.get(p0) ?? 1, nextSi), serviceItem(nextSi, p0, id, r.status === 'PAID' ? 'COMPLETED' : 'PENDING', g.ts, {
-        attributeExtensions: { refundReference: c.entityId, refundAmount: { amount: r.amount?.amount ?? 0, currencyCode: r.amount?.currency || '' }, refundRequestDate: r.requestedAt || g.ts, ...(r.committedBy ? { committedByDate: r.committedBy } : {}), ...(Number.isFinite(days) ? { quotedTimelineMaxDays: days } : {}), ...(r.paidAt && r.status === 'PAID' ? { refundCompletionDate: r.paidAt } : {}) },
+        attributeExtensions: { refundReference: c.entityId, refundAmount: { amount: r.amount?.amount ?? 0, currencyCode: r.amount?.currency || '' }, refundRequestDate: r.requestedAt || g.ts, ...(r.committedBy ? { committedByDate: r.committedBy } : {}), ...(Number.isFinite(days) ? { quotedTimelineMaxDays: days } : {}), ...(r.paidAt && r.status === 'PAID' ? { refundCompletionDate: r.paidAt } : {}), ...(entitled ? { refundEntitledAmount: { amount: +entitled.toFixed(2), currencyCode: r.amount?.currency || '' }, refundShortfallAmount: { amount: +Math.max(0, entitled - (r.amount?.amount || 0)).toFixed(2), currencyCode: r.amount?.currency || '' } } : {}) },
       }));
       refundSi.set(c.entityId, { oi: paxNo.get(p0) ?? 1, si: nextSi });
       nextSi++;
@@ -427,9 +508,18 @@ export function convertChangeLog(src) {
       if (!oi) orderItems.push(oi = { entityId: oiId, entityType: 'ORDER_ITEM', serviceItems: [] });
       oi.orderItemStatus = st;
     }
+    const fare = fareConditions(g.gi);
+    for (const [oiId, fc] of fare) {
+      if (JSON.stringify(fc) === JSON.stringify(prevFare.get(oiId))) continue;
+      let oi = orderItems.find((x) => x.entityId === oiId);
+      if (!oi) orderItems.push(oi = { entityId: oiId, entityType: 'ORDER_ITEM', serviceItems: [] });
+      oi.attributeExtensions = { ...(oi.attributeExtensions || {}), fareConditions: fc, ...(voluntary ? { changeOriginCode: 'VOLUNTARY' } : {}) };
+    }
+    prevFare = fare;
     const order = {
       orderVersionNumber: g.v, lastModifiedInfo: { entityType: 'AUDIT_INFO', dateTime: g.ts },
       ...(products.size ? { products: [...products.values()] } : {}),
+      ...records(g.gi),
       ...(orderItems.length ? { orderItems } : {}),
       ...(balChanged ? { orderBalances: bal } : {}),
       orderNotes: notes,
@@ -471,9 +561,16 @@ export function convertChangeLog(src) {
       x.serviceItems.push({ entityId: siId, entityType: 'SERVICE_ITEM', attributeExtensions: { refundWithinQuotedTimelineInd: false, committedByDate: r.committedBy } });
     }
     const v = groups.length + 1;
+    const snapRecords = records(last, { all: true });
+    const docChecks = (o.documentChecks || []).map((d, i) => ({ entityId: `DC${i + 1}`, entityType: 'DOCUMENT_CHECK', checkedAt: d.checkedAt || null, itinerary: d.itinerary || null, countries: d.checkedCountries || [], result: d.result || null }));
+    const views = (o.channelReads || []).map((r, i) => ({ entityId: `CV${i + 1}`, entityType: 'CHANNEL_VIEW', channel: r.channel || null, readAt: r.readAt || null, viewedOrderVersion: r.orderVersion ?? null, source: r.source || null, seatAssignments: (r.seatAssignments || []).map((x) => ({ individualId: paxNo.get(x.paxRef) ?? null, segmentProductId: segProd.get(x.segmentRef) ?? null, seat: x.seat ?? null })) }));
     versions.push({ orderVersionNumber: v, changeOperation: [{ changeTypeCode: 'MODIFY', new: { order: {
       orderVersionNumber: v, lastModifiedInfo: { entityType: 'AUDIT_INFO', dateTime: at },
       ...(orderItems.length ? { orderItems } : {}),
+      ...snapRecords,
+      ...(docChecks.length ? { documentChecks: docChecks } : {}),
+      ...(views.length ? { channelViews: views } : {}),
+      ...(o.processingState && o.processingState !== 'IDLE' || o.lock ? { attributeExtensions: { processingState: o.processingState || null, ...(o.lock ? { lock: { lockedBy: o.lock.lockedBy || null, lockedAt: o.lock.lockedAt || null } } : {}) } } : {}),
       orderNotes: [note('RETRIEVAL_SNAPSHOT', `Order as retrieved at ${at}${facts.length ? `. Past due: ${facts.join('; ')}` : ''}. State: ${state.join('. ')}.`, at, 'converter')],
     } } }] });
   }

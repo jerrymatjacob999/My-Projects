@@ -124,7 +124,7 @@ async function loadGoldenFiles(files) {
       const r = convertGoldenSet(gold.doc);
       const files = new Map([...orderFiles].map(([k, v]) => [k, isChangeLog(v) ? convertChangeLog(v) : v]));
       const ds = goldenDataset(r.doc, gold.f.name, files);
-      ds.notes.unshift(`${flat} order(s) were converted from a flat change log to versioned order histories${r.failed.length ? ` (${r.failed.length} could not be: ${r.failed.slice(0, 2).join(' ')})` : ''}. The conversion is mechanical: changes the scorer has rules for become the fields it reads; payments, tickets, partner messages, boarding and the like are kept as order notes. Use "Download as golden set" to keep or review the converted orders.`);
+      ds.notes.unshift(`${flat} order(s) were converted from a flat change log to versioned order histories${r.failed.length ? ` (${r.failed.length} could not be: ${r.failed.slice(0, 2).join(' ')})` : ''}. The conversion is mechanical and never reads the scenario, agreed score or notes: changes become the fields and records the scorer reads (payments, tickets, partner messages, servicing cases and the like). Use "Download as golden set" to keep or review the converted orders.`);
       return ds;
     };
     throw e;

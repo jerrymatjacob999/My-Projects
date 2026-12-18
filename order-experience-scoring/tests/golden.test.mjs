@@ -75,29 +75,29 @@ test('a golden run reports agreement per order and per scenario, without showing
   const g = report.kpis.find((k) => k.id === 'golden');
   assert.equal(g.n, 1);
   assert.equal(g.main, true);
-  // offline scores 51, 70, 83, 86, 88 against agreed 45, 62, 78, 82, 88
+  // offline scores 48, 70, 83, 86, 88 against agreed 45, 62, 78, 82, 88
   const byId = Object.fromEntries(g.cases.map((c) => [c.caseId, c]));
-  assert.deepEqual([byId['SCHED-01'].actual, byId['SCHED-01'].error, byId['SCHED-01'].within], [51, 6, false]);
+  assert.deepEqual([byId['SCHED-01'].actual, byId['SCHED-01'].error, byId['SCHED-01'].within], [48, 3, true]);
   assert.deepEqual([byId['CLEAN-01'].error, byId['CLEAN-01'].within, byId['CLEAN-01'].trialsWithin], [0, true, 2]);
-  assert.equal(g.metrics.within, 3);
-  assert.equal(g.metrics.withinToleranceRate, 0.6);
-  assert.equal(g.metrics.tooHigh, 2);
+  assert.equal(g.metrics.within, 4);
+  assert.equal(g.metrics.withinToleranceRate, 0.8);
+  assert.equal(g.metrics.tooHigh, 1);
   assert.equal(g.metrics.tooLow, 0);
-  assert.equal(g.metrics.meanAbsError, 4.6);
-  assert.equal(g.status, 'fail');
+  assert.equal(g.metrics.meanAbsError, 4);
+  assert.equal(g.status, 'warn');
   assert.equal(g.cases[0].caseId, 'DELAY-01', 'biggest miss first');
   assert.equal(g.byScenario.length, 5);
   assert.equal(report.meta.golden.name, 'Sample golden set (5 bundled orders)');
-  assert.equal(report.findings[0].id, 'golden');
-  assert.match(report.findings[0].text, /2 orders scored too high: the score is too generous/);
-  assert.match(report.summary.headline, /^3 of 5 orders in the golden set scored within ±5 points/);
+  const goldenFinding = report.findings.find((f) => f.id === 'golden');
+  assert.match(goldenFinding.text, /^1 order scored too high: the score is too generous/);
+  assert.match(report.summary.headline, /^4 of 5 orders in the golden set scored within ±5 points/);
 
   const html = renderHtml(report);
   assert.match(html, /id="kpi-golden"/);
   assert.match(html, /DELAY-01/);
   assert.match(html, /golden set Sample golden set/);
   assert.ok(!/\bNaN\b|undefined/.test(html));
-  assert.match(renderMarkdown(report), /## Golden set: Sample golden set[\s\S]*\| SCHED-01 \| SCHED \| 45 ±5 \| 51 \| \+6 \| too high \|/);
+  assert.match(renderMarkdown(report), /## Golden set: Sample golden set[\s\S]*\| DELAY-01 \| DELAY \| 62 ±5 \| 70 \| \+8 \| too high \|/);
 
   // a failed call is "not scored", not a miss
   run.orders[0].trials = [{ error: 'boom', latencyMs: 0 }];
