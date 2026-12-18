@@ -81,3 +81,5 @@ table.hist td.actions .link { margin-left: 10px; }
 
 .authpair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .authpair label { min-width: 0; }
+
+#modelPick[hidden], #model[hidden] { display: none; }

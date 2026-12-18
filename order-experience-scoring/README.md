@@ -41,6 +41,25 @@ your Anthropic API key (create one at console.anthropic.com → API keys). Until
 "Connect Claude" banner is shown and the scores are an offline heuristic preview. Once the key
 is saved, every order is scored live, three at a time, starting with the open one.
 
+### Choosing a Claude model (Opus, Sonnet, Haiku)
+
+With **Anthropic Claude** selected, the **Model** list in Settings (and on the Evaluation page)
+offers:
+
+| Model | Use it for | Price per million tokens (in / out) | Effort |
+|---|---|---|---|
+| Claude Opus 5.5 (default) | best scoring quality | $4 / $20 | low–max |
+| Claude Sonnet 5.5 | balanced quality at about half the cost | $2 / $10 | low–max |
+| Claude Haiku 5.5 | fastest and cheapest, for large evaluation runs | $0.10 / $0.50 | low–max |
+| Claude Sonnet 5 | previous Sonnet | $2 / $10 | low–max |
+| Claude Sonnet 4.6 | older Sonnet | $3 / $15 | low, medium, high, max (xhigh is sent as high) |
+| Claude Haiku 4.5 | older Haiku | $1 / $5 | none: sent without effort or thinking |
+
+**Other model id…** takes any other model your key can use, and **Load models** lists them all.
+The Effort note under the list says what the chosen model is actually sent. The Evaluation page
+estimates cost with each model's price, so a Haiku run shows its lower estimate before it starts.
+From the command line: `--model claude-sonnet-5-5` or `--model claude-haiku-5-5`.
+
 ### Use your own LLM (any provider, your own key)
 
 Open **Settings**, pick a **Provider**, paste that provider's API key, choose a model (or click
@@ -70,6 +89,11 @@ Notes for non-Claude providers:
 - **Structured output.** The app asks for a function call. If a model or gateway does not
   support tools, or answers in prose, it retries once asking for plain JSON. Models that need
   `max_completion_tokens` or reject `temperature` are handled automatically.
+- **A model API, not an MCP server.** The endpoint URL must answer OpenAI-style `POST …/chat/completions`
+  requests. An MCP server address (for example Atlassian Rovo's `https://mcp.atlassian.com/v1/mcp`) gives an
+  AI assistant tools such as Jira search; it cannot write scores and would answer every call with 404, so the
+  app refuses it with an explanation. Atlassian has no public API for calling Rovo as a model; use one of the
+  providers above or your company's OpenAI-compatible AI gateway.
 - **Browser access (CORS).** The web page calls the provider directly from your browser. Some
   providers and most company gateways block calls from web pages. **Test connection** then says
   "Could not reach …". Use the command line (below), which has no such limit, or ask the gateway

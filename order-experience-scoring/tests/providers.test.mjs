@@ -110,7 +110,7 @@ test('newer models: max_tokens becomes max_completion_tokens, unsupported temper
 test('clear errors for a rejected key, a wrong URL or model, and an unreachable endpoint', async () => {
   const s = { provider: 'custom', apiKey: 'k', baseUrl: 'https://gw.test/v1', model: 'm' };
   await assert.rejects(callModel(s, ping, recorder([fail(401, 'invalid token')]).fetchImpl), /401: invalid token\. Check the API key and the authentication header/);
-  await assert.rejects(callModel(s, ping, recorder([fail(404, 'no such model')]).fetchImpl), /Check the endpoint URL and the model name/);
+  await assert.rejects(callModel(s, ping, recorder([fail(404, 'no such model')]).fetchImpl), /Check the model name, and that the endpoint URL is an OpenAI-compatible model API/);
   await assert.rejects(callModel(s, ping, async () => { throw new TypeError('fetch failed'); }), /Could not reach gw\.test/);
 });
 
@@ -161,4 +161,70 @@ test('evaluation engine: any provider, with clear errors for a missing key or en
   assert.throws(() => makeEngine({ engine: 'custom', model: 'm', apiKey: 'k' }), /needs an endpoint URL/);
   assert.throws(() => makeEngine({ engine: 'rovo', apiKey: 'k' }), /Unknown engine/);
   assert.equal(makeEngine({ engine: 'ollama', model: 'llama' }).settings.provider, 'ollama');
+});
+
+test('an MCP server address is refused with an explanation instead of a 404', async () => {
+  const { endpointProblem, callModel, listModels } = await import('../js/llm.js');
+  for (const url of ['https://mcp.atlassian.com/v1/mcp', 'https://mcp.atlassian.com/v2/mcp', 'https://mcp.atlassian.com/v1/sse', 'https://tools.example.com/mcp/', 'https://mcp.example.com/v1']) {
+    assert.match(endpointProblem(url), /MCP server address, not a model API/, url);
+  }
+  assert.match(endpointProblem('https://mcp.atlassian.com/v1/mcp'), /no public API for calling Rovo/);
+  assert.doesNotMatch(endpointProblem('https://tools.example.com/mcp'), /Rovo/);
+  for (const url of ['', 'https://api.openai.com/v1', 'https://gateway.example.com/v1/chat/completions', 'http://localhost:11434/v1',
+    'https://res.openai.azure.com/openai/deployments/d/chat/completions?api-version=2024-10-21']) {
+    assert.equal(endpointProblem(url), '', url);
+  }
+  assert.match(endpointProblem('gateway.example.com/v1'), /not a valid web address/);
+  let called = 0;
+  const fetchImpl = async () => { called++; return new Response('{}', { status: 404 }); };
+  const s = { provider: 'custom', apiKey: 'k', model: 'm', baseUrl: 'https://mcp.atlassian.com/v1/mcp' };
+  await assert.rejects(callModel(s, { system: 's', messages: [{ role: 'user', content: 'x' }] }, fetchImpl), /MCP server address/);
+  await assert.rejects(listModels(s, fetchImpl), /MCP server address/);
+  assert.equal(called, 0, 'nothing is sent to an MCP server');
+});
+
+test('a 404 from a real endpoint explains what the URL must be', async () => {
+  const { callModel } = await import('../js/llm.js');
+  const fetchImpl = async () => new Response(JSON.stringify({ error: { message: 'Not Found' } }), { status: 404 });
+  await assert.rejects(callModel({ provider: 'custom', apiKey: 'k', model: 'm', baseUrl: 'https://gw.example.com/v1' }, { system: 's', messages: [{ role: 'user', content: 'x' }] }, fetchImpl),
+    /OpenAI-compatible model API \(it answers POST https:\/\/gw\.example\.com\/v1\/chat\/completions\)/);
+});
+
+test('Sonnet and Haiku models are offered and each gets settings it accepts', async () => {
+  const { CLAUDE_MODELS, effortFor, modelLabel } = await import('../js/llm.js');
+  const { PRICING, estimateRun } = await import('../eval/lib/engines.mjs');
+  for (const id of ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-haiku-4-5']) {
+    assert.ok(PROVIDERS.anthropic.models.includes(id), id);
+    assert.ok(PRICING[id], `price for ${id}`);
+  }
+  assert.equal(CLAUDE_MODELS.length, PROVIDERS.anthropic.models.length);
+  assert.match(modelLabel('claude-haiku-5-5'), /Claude Haiku 5\.5 — fastest, lowest cost \(\$0\.10 in \/ \$0\.50 out/);
+  assert.equal(modelLabel('gpt-x'), 'gpt-x');
+  assert.equal(effortFor('claude-haiku-5-5', 'xhigh'), 'xhigh');
+  assert.equal(effortFor('claude-sonnet-4-6', 'xhigh'), 'high');
+  assert.equal(effortFor('claude-sonnet-4-6', 'max'), 'max');
+  assert.equal(effortFor('claude-haiku-4-5', 'high'), null);
+
+  const bodies = [];
+  const fetchImpl = async (url, init) => {
+    bodies.push({ headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 }, model: 'm' }), { status: 200 });
+  };
+  const call = (model, effort) => callModel({ provider: 'anthropic', apiKey: 'k', model, effort }, ping, fetchImpl);
+  await call('claude-sonnet-5-5', 'high');
+  await call('claude-haiku-5-5', 'low');
+  await call('claude-sonnet-4-6', 'xhigh');
+  await call('claude-haiku-4-5', 'high');
+  const [sonnet55, haiku55, sonnet46, haiku45] = bodies;
+  assert.deepEqual(sonnet55.body.thinking, { type: 'adaptive' });
+  assert.equal(sonnet55.body.output_config.effort, 'high');
+  assert.equal(sonnet55.body.fallbacks, 'default');
+  assert.equal(haiku55.body.output_config.effort, 'low');
+  assert.equal(haiku55.body.fallbacks, undefined, 'Haiku has no server-side fallback');
+  assert.equal(sonnet46.body.output_config.effort, 'high');
+  assert.equal(haiku45.body.thinking, undefined);
+  assert.equal(haiku45.body.output_config, undefined);
+
+  const est = (model) => estimateRun({ engine: 'anthropic', model, effort: 'high', orders: 10, trials: 1 }).totalUsd;
+  assert.ok(est('claude-haiku-5-5') < est('claude-sonnet-5-5') && est('claude-sonnet-5-5') < est('claude-opus-5-5'));
 });

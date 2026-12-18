@@ -2,7 +2,8 @@ import { scoreOrder } from './scorer.js';
 import { Store } from './memory.js';
 import { evaluateFeedback, resolveReview, describeCondition } from './gate.js';
 import { answerQuestion } from './trace.js';
-import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel, isLive, engineLabel, migrateSettings, listModels } from './llm.js';
+import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel, isLive, engineLabel, migrateSettings, listModels, endpointProblem, effortFor, CLAUDE_MODELS } from './llm.js';
+import { modelPicker } from './model-picker.js';
 import { waterfallSvg } from './chart.js';
 import { getVersions, resolvePath, fmtDate } from './util.js';
 import { EVENT_TYPES } from './extractor.js';
@@ -549,11 +550,24 @@ $('#scoreAllBtn').addEventListener('click', async () => { await scoreAll(); toas
 
 // ------------------------------------------------------------------ settings dialog
 const dlg = $('#settingsDlg');
+const sModel = modelPicker($('#sModelPick'), $('#sModel'), () => syncEffort());
+/** The effort note says what the chosen Claude model is actually sent. */
+function syncEffort() {
+  const p = PROVIDERS[$('#sProvider').value];
+  const model = sModel.get();
+  const name = CLAUDE_MODELS.find((m) => m.id === model)?.name || model;
+  const sent = p.effort ? effortFor(model, $('#sEffort').value) : null;
+  $('#sEffort').disabled = !p.effort || !sent;
+  $('#effortNote').textContent = !p.effort ? '(Claude only)'
+    : !sent ? `(${name} has no effort setting)`
+    : sent !== $('#sEffort').value ? `(${name} uses ${sent})` : '(how hard Claude thinks)';
+}
+$('#sEffort').addEventListener('change', syncEffort);
 function fillModels(provider, keep) {
   const p = PROVIDERS[provider];
   const listed = keep && S.modelCache?.[provider] ? S.modelCache[provider] : p.models;
-  $('#modelList').innerHTML = (listed || []).map((m) => `<option value="${esc(m)}">`).join('');
   if (!keep) $('#sModel').value = p.models[0] || '';
+  sModel.setOptions(listed);
   $('#sModel').placeholder = provider === 'azure' ? 'Optional: the deployment is in the URL' : p.models.length ? '' : 'Type the model id, or click Load models';
   $('#sBase').placeholder = p.baseUrl || (p.needsBaseUrl ? 'Required' : '');
   if (!keep) { $('#sBase').value = ''; $('#sAuthHeader').value = ''; $('#sAuthPrefix').value = ''; }
@@ -562,12 +576,12 @@ function fillModels(provider, keep) {
   $('#keyHint').textContent = p.keyHint ? `Where to get it: ${p.keyHint}` : '';
   $('#sKey').placeholder = p.keyOptional ? 'Not needed for this provider' : 'Stored only in this browser (localStorage)';
   const off = provider === 'offline';
-  ['#sModel', '#sKey', '#sBase', '#testBtn', '#sMax', '#loadModelsBtn'].forEach((sel) => { $(sel).disabled = off; });
+  ['#sKey', '#sBase', '#testBtn', '#sMax', '#loadModelsBtn'].forEach((sel) => { $(sel).disabled = off; });
+  sModel.disabled = off;
   $('#baseWrap').hidden = off;
   $('#authBox').hidden = p.api !== 'openai';
   if (p.customAuth && !keep) $('#authBox').open = false;
-  $('#sEffort').disabled = !p.effort;
-  $('#effortNote').textContent = p.effort ? '(how hard Claude thinks)' : '(Claude only)';
+  syncEffort();
 }
 $('#sProvider').innerHTML = Object.entries(PROVIDERS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
 $('#sEffort').innerHTML = EFFORTS.map((e) => `<option value="${e}">${e}</option>`).join('');
@@ -599,10 +613,11 @@ $('#sProvider').addEventListener('change', (e) => {
   const saved = profileFor(provider);
   $('#sKey').value = saved?.apiKey || '';
   if (saved) {
-    if (saved.model) $('#sModel').value = saved.model;
+    if (saved.model) sModel.set(saved.model);
     $('#sBase').value = saved.baseUrl || ''; $('#sAuthHeader').value = saved.authHeader || ''; $('#sAuthPrefix').value = saved.authPrefix || '';
     $('#authBox').open = !!(saved.authHeader || saved.authPrefix);
   }
+  syncEffort();
   $('#testResult').textContent = saved?.apiKey ? `Using the key saved for ${PROVIDERS[provider].label.split(' (')[0]}.` : '';
 });
 const formSettings = () => {
@@ -626,21 +641,22 @@ function settingsProblem(s) {
   const p = PROVIDERS[s.provider];
   if (p.api === 'offline') return '';
   if (p.needsBaseUrl && !s.baseUrl) return `${p.label.split(' (')[0]} needs an endpoint URL.`;
-  if (s.baseUrl && !/^https?:\/\//i.test(s.baseUrl)) return 'The endpoint URL must start with https:// (or http:// for a local server).';
+  if (s.baseUrl) { const bad = endpointProblem(s.baseUrl); if (bad) return bad; }
   if (p.api === 'openai' && !s.model && s.provider !== 'azure' && (s.apiKey || p.keyOptional)) return 'Choose a model: type its id or click Load models.';
   return '';
 }
 $('#loadModelsBtn').addEventListener('click', async () => {
   const s = formSettings();
-  const problem = !s.apiKey && !PROVIDERS[s.provider].keyOptional ? 'Enter the API key first.' : PROVIDERS[s.provider].needsBaseUrl && !s.baseUrl ? 'Enter the endpoint URL first.' : '';
+  const problem = !s.apiKey && !PROVIDERS[s.provider].keyOptional ? 'Enter the API key first.' : PROVIDERS[s.provider].needsBaseUrl && !s.baseUrl ? 'Enter the endpoint URL first.' : endpointProblem(s.baseUrl);
   if (problem) { $('#testResult').textContent = `✗ ${problem}`; return; }
   $('#testResult').textContent = 'Loading models…';
   try {
     const ids = await listModels(s);
     S.modelCache = { ...(S.modelCache || {}), [s.provider]: ids };
-    $('#modelList').innerHTML = ids.map((m) => `<option value="${esc(m)}">`).join('');
-    if (!$('#sModel').value && ids.length) $('#sModel').value = ids[0];
-    $('#testResult').textContent = ids.length ? `✓ ${ids.length} models available. Pick one in the Model box (start typing to filter).` : 'The provider returned no models. Type the model id instead.';
+    if (!sModel.get() && ids.length) $('#sModel').value = ids[0];
+    sModel.setOptions(ids);
+    syncEffort();
+    $('#testResult').textContent = ids.length ? `✓ ${ids.length} models available. Pick one in the Model list.` : 'The provider returned no models. Type the model id instead.';
   } catch (e) { $('#testResult').textContent = `✗ Could not list models: ${e.message} You can still type the model id.`; }
 });
 $('#testBtn').addEventListener('click', async () => {

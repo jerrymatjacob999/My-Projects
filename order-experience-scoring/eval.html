@@ -46,10 +46,11 @@
           <select id="engine"></select>
         </label>
         <label>Model
-          <input id="model" list="models" autocomplete="off" />
+          <select id="modelPick"></select>
+          <input id="model" autocomplete="off" aria-label="Model id" />
           <datalist id="models"></datalist>
         </label>
-        <label>Effort <span class="muted">(Claude only)</span>
+        <label>Effort <span class="muted" id="effortNote">(Claude only)</span>
           <select id="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
         </label>
       </div>

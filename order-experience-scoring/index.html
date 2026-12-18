@@ -61,10 +61,10 @@
       </label>
       <label>Model
         <span class="with-btn">
-          <input name="model" id="sModel" list="modelList" autocomplete="off" />
+          <select id="sModelPick" aria-label="Model"></select>
+          <input name="model" id="sModel" autocomplete="off" aria-label="Model id" />
           <button type="button" class="btn ghost small" id="loadModelsBtn">Load models</button>
         </span>
-        <datalist id="modelList"></datalist>
       </label>
       <details id="authBox" class="auth-box">
         <summary>Authentication header <span class="muted">(only if your provider or gateway needs a different one)</span></summary>

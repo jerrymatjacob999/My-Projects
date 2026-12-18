@@ -12,7 +12,7 @@
  * Model lists are only suggestions for Claude; for the others use "Load models" or type the id.
  */
 export const PROVIDERS = {
-  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
+  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
   openai: { label: 'OpenAI', api: 'openai', models: [], baseUrl: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyHint: 'platform.openai.com → API keys' },
   gemini: { label: 'Google Gemini', api: 'openai', models: [], baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', env: 'GEMINI_API_KEY', keyHint: 'aistudio.google.com → Get API key' },
   azure: { label: 'Azure OpenAI', api: 'openai', models: [], baseUrl: '', env: 'AZURE_OPENAI_API_KEY', auth: { header: 'api-key', prefix: '' }, needsBaseUrl: true, keyHint: 'Azure portal → your Azure OpenAI resource → Keys and Endpoint', baseUrlHint: 'Full URL: https://<resource>.openai.azure.com/openai/deployments/<deployment>/chat/completions?api-version=<version>' },
@@ -20,11 +20,47 @@ export const PROVIDERS = {
   groq: { label: 'Groq', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://api.groq.com/openai/v1', env: 'GROQ_API_KEY', keyHint: 'console.groq.com → API keys' },
   openrouter: { label: 'OpenRouter (many models, one key)', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', keyHint: 'openrouter.ai → Keys' },
   ollama: { label: 'Ollama (local, no key)', api: 'openai', models: [], baseUrl: 'http://localhost:11434/v1', env: 'OLLAMA_API_KEY', keyOptional: true, keyHint: 'No key needed. To call it from the hosted page, start Ollama with OLLAMA_ORIGINS set to this site.' },
-  custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The endpoint base URL (…/v1) or the full …/chat/completions URL' },
+  custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The model API base URL (…/v1) or the full …/chat/completions URL. Not an MCP server address (…/mcp): that gives tools, not a model.' },
   offline: { label: 'Offline heuristic (no model, fallback only)', api: 'offline', models: ['heuristic-v1'] },
 };
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * Claude models offered in the pickers, cheapest last. price: USD per million tokens [input, output].
+ * efforts: the effort levels the model accepts (null: it takes no effort setting).
+ * thinking: 'adaptive' sends thinking {type:"adaptive"}; 'none' sends no thinking setting.
+ */
+export const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best quality', price: [4, 20], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'balanced, about half the cost', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'fastest, lowest cost', price: [0.1, 0.5], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', note: 'previous Sonnet', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', note: 'older Sonnet', price: [3, 15], efforts: ['low', 'medium', 'high', 'max'], thinking: 'adaptive' },
+  { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', note: 'older Haiku, no effort setting', price: [1, 5], efforts: null, thinking: 'none' },
+];
+const claudeInfo = (id) => CLAUDE_MODELS.find((m) => m.id === String(id || '').replace(/-\d{8}$/, ''));
+
+/** Picker text for a model id: "Claude Haiku 5.5 — fastest, lowest cost ($0.10 / $0.50 per M tokens)". */
+export function modelLabel(id) {
+  const m = claudeInfo(id);
+  if (!m) return id;
+  const usd = (n) => `$${n < 1 ? n.toFixed(2) : n}`;
+  return `${m.name} — ${m.note} (${usd(m.price[0])} in / ${usd(m.price[1])} out per M tokens)`;
+}
+
+/**
+ * The effort a Claude model is actually sent: the requested level, the nearest level the model
+ * accepts (xhigh becomes high on Sonnet 4.6), or null for a model with no effort setting.
+ */
+export function effortFor(model, effort = 'high') {
+  const m = claudeInfo(model);
+  const levels = m ? m.efforts : isClaude5(model) ? EFFORTS : null;
+  if (!levels) return null;
+  if (levels.includes(effort)) return effort;
+  const want = EFFORTS.indexOf(effort);
+  return [...levels].sort((a, b) => Math.abs(EFFORTS.indexOf(a) - want) - Math.abs(EFFORTS.indexOf(b) - want) || EFFORTS.indexOf(a) - EFFORTS.indexOf(b))[0];
+}
 
 // Claude is the default engine. Without a key the app shows an offline preview and asks for one.
 export const DEFAULT_SETTINGS = { provider: 'anthropic', apiKey: '', model: 'claude-opus-5-5', baseUrl: '', authHeader: '', authPrefix: '', effort: 'high', temperature: 0, maxTokens: 16000, providersVersion: 2 };
@@ -40,7 +76,8 @@ export function engineLabel(s) {
   const p = PROVIDERS[s?.provider];
   if (!p) return String(s?.provider || 'unknown');
   if (p.api === 'offline') return 'Offline heuristic';
-  return [p.label.split(' (')[0], s.model || '(no model)', p.effort ? `effort ${s.effort || 'high'}` : null].filter(Boolean).join(' · ');
+  const effort = p.effort ? effortFor(s.model, s.effort || 'high') : null;
+  return [p.label.split(' (')[0], s.model || '(no model)', effort ? `effort ${effort}` : null].filter(Boolean).join(' · ');
 }
 
 /**
@@ -70,9 +107,35 @@ export async function callModel(settings, req, fetchImpl = globalThis.fetch) {
   if (!p) throw new Error(`Unknown provider ${settings.provider}`);
   if (!settings.apiKey && !p.keyOptional) throw new Error('API key missing — open Settings.');
   if (p.needsBaseUrl && !settings.baseUrl) throw new Error(`${p.label.split(' (')[0]} needs an endpoint URL — open Settings.`);
+  const bad = endpointProblem(settings.baseUrl);
+  if (bad) throw new Error(bad);
   if (p.api === 'openai' && !settings.model && settings.provider !== 'azure') throw new Error('Choose a model in Settings (use "Load models" to see the ones your key can use).');
   if (p.api === 'anthropic') return callAnthropic(settings, req, fetchImpl);
   return callOpenAI(settings, req, fetchImpl);
+}
+
+/**
+ * Why an endpoint URL cannot be a model API, or '' when it looks usable.
+ * Catches the common mix-up of pasting an MCP server address (a tool server
+ * for AI assistants, e.g. Atlassian Rovo's https://mcp.atlassian.com/v1/mcp)
+ * where a chat-completions endpoint is expected: such a URL always answers 404.
+ */
+export function endpointProblem(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  let u;
+  try { u = new URL(raw); } catch { return 'The endpoint URL is not a valid web address. It should look like https://host/v1.'; }
+  if (!/^https?:$/.test(u.protocol)) return 'The endpoint URL must start with https:// (or http:// for a local server).';
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname.replace(/\/+$/, '').toLowerCase();
+  const isMcp = !/\/chat\/completions$/.test(path) && (/(^|\/)(mcp|sse)$/.test(path) || /\/mcp\//.test(path) || /^mcp\./.test(host));
+  if (isMcp) {
+    const atlassian = /(^|\.)atlassian\.(com|net)$/.test(host);
+    return `${raw} is an MCP server address, not a model API. An MCP server gives an AI assistant tools (such as Jira or Confluence search); it cannot write the scores, and it has no /chat/completions endpoint, so every call returns 404.`
+      + (atlassian ? ' Atlassian has no public API for calling Rovo as a model, so Rovo cannot be used as the scoring engine.' : '')
+      + ' Use a model provider instead (OpenAI, Google Gemini, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama or Anthropic), or your company\'s OpenAI-compatible AI gateway URL (it usually ends in /v1).';
+  }
+  return '';
 }
 
 /** fetch() that explains network failures (often a provider that blocks browser requests). */
@@ -115,10 +178,10 @@ async function callAnthropic(s, req, fetchImpl) {
   let nudged = false;
   for (let attempt = 0; attempt < 4; attempt++) {
     const body = { model, max_tokens: s.maxTokens || 16000, system: req.system, messages };
-    if (isClaude5(model)) {
-      body.thinking = { type: 'adaptive' };
-      body.output_config = { effort: req.effort || s.effort || 'high' };
-    }
+    const info = claudeInfo(model);
+    if (info ? info.thinking === 'adaptive' : isClaude5(model)) body.thinking = { type: 'adaptive' };
+    const effort = effortFor(model, req.effort || s.effort || 'high');
+    if (effort) body.output_config = { effort };
     if (req.tool) {
       // Forced tool_choice is rejected by Claude Opus 5.5 / Sonnet 5.5: use auto, name the tool in
       // the prompt, and let strict mode guarantee schema-valid arguments.
@@ -219,7 +282,7 @@ async function callOpenAI(s, req, fetchImpl) {
         if (opt.tools && /tool|function/i.test(msg)) { opt.tools = false; continue; }
       }
       if (res.status === 401 || res.status === 403) throw new Error(`Model API ${res.status}: ${msg || 'the key was rejected'}. Check the API key${PROVIDERS[s.provider]?.customAuth ? ' and the authentication header' : ''}.`);
-      if (res.status === 404) throw new Error(`Model API 404: ${msg || 'not found'}. Check the endpoint URL and the model name.`);
+      if (res.status === 404) throw new Error(`Model API 404: ${msg || 'not found'}. Check the model name, and that the endpoint URL is an OpenAI-compatible model API (it answers POST ${url}); an MCP server or web page address will not work.`);
       lastErr = new Error(`Model API ${res.status}: ${msg}`);
       throw lastErr;
     }
@@ -240,6 +303,8 @@ async function callOpenAI(s, req, fetchImpl) {
 export async function listModels(s, fetchImpl = globalThis.fetch) {
   const p = PROVIDERS[s.provider];
   if (!p || p.api === 'offline') return [];
+  const bad = endpointProblem(s.baseUrl);
+  if (bad) throw new Error(bad);
   if (p.api === 'anthropic') {
     const res = await send(fetchImpl, `${(s.baseUrl || p.baseUrl).replace(/\/$/, '')}/v1/models?limit=100`, { headers: { 'x-api-key': s.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
     const data = await res.json().catch(() => ({}));
