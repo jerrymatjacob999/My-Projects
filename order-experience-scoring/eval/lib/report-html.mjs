@@ -182,10 +182,56 @@ function scorecard(kpis) {
     <div class="kf">${pill(k.status)}${k.threshold && k.status !== 'not_measured' ? `<span class="th">pass ${k.threshold.higherIsBetter ? '≥' : '≤'} ${fmtTh(k.threshold)}</span>` : ''}</div>
   </a>`).join('')}</div>`;
 }
-const fmtTh = (t) => (t.metric === 'meanScore' ? t.pass : ['balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate'].includes(t.metric) ? pct(t.pass, 0) : t.metric === 'auc' ? t.pass : `${t.pass} pts`);
+const fmtTh = (t) => (t.metric === 'meanScore' ? t.pass : ['withinToleranceRate', 'balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate'].includes(t.metric) ? pct(t.pass, 0) : t.metric === 'auc' ? t.pass : `${t.pass} pts`);
 
 function section(k, body) {
   return `<section id="kpi-${esc(k.id)}" class="kpi"><h2><span class="kn">${k.n}</span>${esc(k.name)} ${pill(k.status)}</h2><p class="q">${esc(k.question)}</p>${body}</section>`;
+}
+
+/** One row per golden case: the agreed score ± tolerance (shaded), the trial range and the median score. */
+function goldenMap(cases) {
+  const width = 760, labelW = 250, rowH = 18, plotX = labelW + 10, plotW = width - plotX - 20;
+  const x = (v) => plotX + (Math.max(0, Math.min(100, v)) / 100) * plotW;
+  const T = 8, H = cases.length * rowH + 28 + T;
+  let s = `<svg viewBox="0 0 ${width} ${H}" width="${width}" class="chart" role="img" aria-label="Scored versus agreed score for each golden order">`;
+  for (const t of [0, 20, 40, 60, 80, 100]) s += `<line class="grid" x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - 22}"/><text class="tick" x="${x(t)}" y="${H - 8}" text-anchor="middle">${t}</text>`;
+  cases.forEach((c, i) => {
+    const y = T + i * rowH + rowH / 2;
+    const tip = `${c.caseId}${c.scenarioId ? ` (${c.scenarioId})` : ''}: agreed ${c.expected} ±${c.tolerance}, scored ${c.actual}${c.trials > 1 ? ` (runs ${c.min}–${c.max})` : ''}, ${c.within ? 'within tolerance' : c.error > 0 ? `${num(c.error)} points too high` : `${num(-c.error)} points too low`}`;
+    s += `<g class="row" data-tip="${esc(tip)}"><rect class="hit" x="0" y="${T + i * rowH}" width="${width}" height="${rowH}"/>`;
+    s += `<rect class="expect" x="${x(c.expected - c.tolerance)}" y="${y - 7}" width="${Math.max(2, x(c.expected + c.tolerance) - x(c.expected - c.tolerance))}" height="14" rx="3"/>`;
+    s += `<line class="ref" x1="${x(c.expected)}" x2="${x(c.expected)}" y1="${y - 7}" y2="${y + 7}"/>`;
+    s += `<text class="lab" x="${labelW}" y="${y + 4}" text-anchor="end">${c.within ? '' : '✕ '}${esc(trunc(`${c.caseId}${c.scenarioId ? ` · ${c.scenarioId}` : ''}`, 36))}</text>`;
+    const cls = c.within ? 's1' : 's2';
+    if (c.trials > 1 && c.max > c.min) s += `<line class="whisk ${c.within ? 's1' : 's2'}" x1="${x(c.min)}" x2="${x(c.max)}" y1="${y}" y2="${y}"/>`;
+    s += c.within ? `<circle class="dot ${cls}" cx="${x(c.actual)}" cy="${y}" r="4.5"/>` : `<rect class="dot ${cls}" x="${x(c.actual) - 4.5}" y="${y - 4.5}" width="9" height="9" transform="rotate(45 ${x(c.actual)} ${y})"/>`;
+    s += '</g>';
+  });
+  return s + '</svg>';
+}
+
+function sGolden(k) {
+  if (k.value == null) {
+    return section(k, `<p class="note">${k.metrics?.cases ? 'No golden order could be scored: see Operational reliability.' : 'This run has no golden data set. Upload one on the Evaluation page (step 1, <b>Upload golden set</b>) or run <code>node eval/run.mjs --golden golden.json</code>: a JSON file of orders, each with the score the team agreed it should get. You can also add <code>expectedScore</code> and <code>tolerance</code> columns to the index CSV.'}</p>`);
+  }
+  const m = k.metrics;
+  const ok = k.cases.filter((c) => c.scored);
+  const shown = [...ok].sort((a, b) => (a.scenarioId || '').localeCompare(b.scenarioId || '', 'en', { numeric: true }) || String(a.caseId).localeCompare(String(b.caseId), 'en', { numeric: true }));
+  const chartCases = shown.length > 60 ? [...ok].slice(0, 60) : shown;
+  const result = (c) => (!c.scored ? 'not scored' : c.within ? 'within' : c.error > 0 ? 'too high' : 'too low');
+  return section(k, `
+  <div class="stats">${stat('Within tolerance', pct(m.withinToleranceRate), `${m.within} of ${m.scored} orders`)}${stat('Average miss', `${num(m.meanAbsError)} pts`, 'mean distance from the agreed score')}${stat('Bias', `${signed(m.bias, 1)} pts`, m.bias > 0 ? 'scores run high' : m.bias < 0 ? 'scores run low' : 'no lean')}${stat('Largest miss', `${num(m.maxAbsError)} pts`)}${stat('Same rating band', pct(m.bandAgreement), 'Excellent / Good / Fair / Poor')}${stat('Same good/bad verdict', pct(m.verdictAgreement))}${m.scored && k.cases.some((c) => c.trials > 1) ? stat('Every run within tolerance', pct(m.allTrialsWithin)) : ''}${m.notScored ? stat('Not scored', m.notScored) : ''}</div>
+  <h3>Scored vs agreed${shown.length > 60 ? ' (the 60 biggest misses)' : ''}</h3>
+  ${legend([{ name: 'Agreed score ± tolerance', cls: 'expect' }, { name: 'Within tolerance', cls: 's1' }, { name: 'Outside tolerance (✕)', cls: 's2' }])}
+  ${goldenMap(chartCases)}
+  <h3>Every golden order</h3>
+  ${table(['Case', 'Scenario', 'Agreed', 'Scored', 'Difference', 'Runs', 'Band (agreed → scored)'], k.cases.map((c) => [
+    `<b>${esc(c.caseId)}</b>${c.notes ? `<div class="sub">${esc(trunc(c.notes, 70))}</div>` : ''}`,
+    `${esc(c.scenarioId || '—')}${c.scenarioName ? `<div class="sub">${esc(trunc(c.scenarioName, 40))}</div>` : ''}`,
+    `${c.expected} ±${c.tolerance}`, c.scored ? num(c.actual) : '—', `<span class="${c.within ? '' : 'badtxt'}">${c.scored ? `${signed(c.error, 1)} ` : ''}${result(c)}</span>`,
+    c.scored ? (c.trials > 1 ? `${c.min === c.max ? c.min : `${c.min}–${c.max}`}<div class="sub">${c.trialsWithin} of ${c.trials} within</div>` : String(c.min)) : '—',
+    c.scored ? `${esc(c.expectedBand)} → ${esc(c.actualBand)}` : '—']), { cls: 'wide' })}
+  ${k.byScenario.length > 1 ? `<h3>By scenario</h3>${table(['Scenario', 'Orders', 'Agreed (mean)', 'Scored (mean)', 'Bias', 'Average miss', 'Within tolerance'], k.byScenario.map((x) => [`<b>${esc(x.key)}</b>${x.name ? ` ${esc(trunc(x.name, 40))}` : ''}`, x.n, num(x.expectedMean), num(x.actualMean), signed(x.bias, 1), `${num(x.meanAbsError)} pts`, `<span class="${x.withinRate < 1 ? 'badtxt' : ''}">${pct(x.withinRate, 0)}</span>`]))}` : ''}`);
 }
 
 function sAccuracy(k, report, thr) {
@@ -461,13 +507,14 @@ export function renderHtml(report) {
 <div class="wrap">
 <header><button class="themebtn" type="button">Light / dark</button>
 <h1>Order experience score — evaluation report</h1>
-<div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control${mt.orders - mt.failures - mt.controls ? `, ${num(mt.orders - mt.failures - mt.controls, 0)} unlabelled` : ''}, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.baseline ? ` · baseline ${esc(mt.baseline.name)}` : ''}</div>
+<div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control${mt.orders - mt.failures - mt.controls ? `, ${num(mt.orders - mt.failures - mt.controls, 0)} unlabelled` : ''}, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.golden ? ` · golden set ${esc(mt.golden.name)} (${mt.golden.cases} orders)` : ''}${mt.baseline ? ` · compared with run ${esc(mt.baseline.name)}` : ''}</div>
 <div class="meta">${counts.pass || 0} pass · ${counts.warn || 0} warn · ${counts.fail || 0} fail · ${counts.not_measured || 0} not measured</div>
 <nav class="toc"><a href="#summary">Summary</a><a href="#findings">Findings</a>${report.kpis.map((k) => `<a href="#kpi-${esc(k.id)}">${k.n}. ${esc(k.name)}</a>`).join('')}<a href="#scenarios">All scenarios</a><a href="#method">Method</a></nav>
 </header>
 ${summaryBox(report, thr)}
 ${scorecard(report.kpis)}
 <section id="findings"><h2>Findings</h2><ul class="findings">${report.findings.length ? '' : '<li><span></span><div><p>No findings.</p></div></li>'}${report.findings.map((f) => `<li>${pill(f.kind || 'not_measured')}<div><b>${esc(f.title)}</b><p>${esc(f.text)}</p>${f.action ? `<p class="do"><b>What to do:</b> ${esc(f.action)}</p>` : ''}${f.detail ? `<details><summary>Technical detail</summary>${esc(f.detail)}</details>` : ''}</div></li>`).join('')}</ul></section>
+${K.golden ? sGolden(K.golden) : ''}
 ${K.accuracy ? sAccuracy(K.accuracy, report, thr) : ''}
 ${K.drift ? sDrift(K.drift, report) : ''}
 ${K.repeatability ? sRepeat(K.repeatability, report) : ''}
@@ -494,6 +541,11 @@ export function renderMarkdown(report) {
   if (sm) {
     lines.splice(4, 0, `**${sm.verdict}.** ${sm.headline}`, '');
     if (sm.next.length) lines.splice(6, 0, '**Recommended next steps**', '', ...sm.next.map((x, i) => `${i + 1}. ${x}`), '');
+  }
+  const G = report.kpis.find((k) => k.id === 'golden' && k.value != null);
+  if (G) {
+    lines.push('', `## Golden set${mt.golden ? `: ${mt.golden.name}` : ''}`, '', '| Case | Scenario | Agreed | Scored | Difference | Result |', '|---|---|---|---|---|---|');
+    for (const c of G.cases) lines.push(`| ${cell(c.caseId)} | ${cell(c.scenarioId || '—')} | ${c.expected} ±${c.tolerance} | ${c.scored ? c.actual : '—'} | ${c.scored ? `${c.error > 0 ? '+' : ''}${c.error}` : '—'} | ${!c.scored ? 'not scored' : c.within ? 'within' : c.error > 0 ? 'too high' : 'too low'} |`);
   }
   lines.push('', '## Findings', '');
   for (const f of report.findings) lines.push(`- **${STATUS[f.kind || 'not_measured'].text}: ${f.title}.** ${f.text}${f.action ? ` *What to do:* ${f.action}` : ''}`);

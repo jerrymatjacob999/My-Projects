@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { parseCsv, normaliseIndex, zipDirectory, sampleRows, stripLeakage } from './dataset-core.mjs';
+import { parseGolden } from './golden.mjs';
 
 export { parseCsv, sampleRows, stripLeakage };
 
@@ -49,4 +50,28 @@ export async function openDataset(source, { index: indexPath } = {}) {
   const index = normaliseIndex(parseCsv(indexText));
   for (const r of index) if (!r.file) throw new Error('The index needs a file column.');
   return { source: abs, index, load: (row) => readOrder(row.file) };
+}
+
+/**
+ * Opens a golden data set: a JSON file of orders with their agreed scores. Cases that name a
+ * "file" instead of embedding the order are read from `orders` (a folder).
+ * Returns the same shape as openDataset, plus { golden: { name, description, tolerance } }.
+ */
+export function openGolden(file, { orders, threshold = 70, tolerance } = {}) {
+  const abs = path.resolve(file);
+  if (!fs.existsSync(abs)) throw new Error(`Golden set not found: ${file}`);
+  const doc = JSON.parse(fs.readFileSync(abs, 'utf8'));
+  const files = new Map();
+  const dir = orders ? path.resolve(orders) : path.dirname(abs);
+  const cases = Array.isArray(doc) ? doc : doc.cases || [];
+  for (const c of cases) {
+    if (c && !c.order && !c.history && c.file) {
+      const p = path.join(dir, c.file);
+      if (fs.existsSync(p)) files.set(path.basename(c.file), JSON.parse(fs.readFileSync(p, 'utf8')));
+    }
+  }
+  const g = parseGolden(doc, { files, threshold, tolerance, fileName: path.basename(abs) });
+  if (g.errors.length) throw new Error(`The golden set has problems:\n  ${g.errors.join('\n  ')}`);
+  if (!g.rows.length) throw new Error('The golden set has no cases.');
+  return { source: abs, index: g.rows, load: async (row) => g.orders.get(row.file), golden: { name: g.name, description: g.description, tolerance: g.tolerance }, notes: g.notes };
 }

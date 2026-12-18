@@ -3,6 +3,7 @@
 // the Evaluation page (js/eval-app.js) uses these with uploaded files.
 
 import { rng, shuffle } from './stats.mjs';
+import { goldenColumns } from './golden.mjs';
 
 /** RFC 4180 CSV: quoted fields, escaped quotes, newlines inside quotes. Returns objects keyed by header. */
 export function parseCsv(text) {
@@ -38,6 +39,7 @@ export function normaliseIndex(rows) {
     scenarioId: r.scenarioId || '',
     versions: Number(r.versions) || null,
     passengers: Number(r.passengers) || null,
+    ...goldenColumns(r),
   }));
 }
 

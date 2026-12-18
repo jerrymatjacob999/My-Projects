@@ -258,8 +258,16 @@ model call, which adds roughly 8–10k input tokens per scoring request.
 
 `eval/` is a RAGAS-style test and evaluation tool. It runs a labelled set of order histories
 (for example the 1,000 synthetic orders: 820 failures in 41 scenarios and 180 no-fault controls)
-through the scorer, and reports **10 KPIs**. The three main KPIs are **accuracy**, **score drift**
-and **repeatability**. Every KPI has a pass/warn/fail threshold.
+through the scorer, and reports **11 KPIs**. The main KPIs are **golden-set agreement**, **accuracy**,
+**score drift** and **repeatability**. Every KPI has a pass/warn/fail threshold.
+
+**Golden data set.** The main check runs against a golden set: a JSON file of orders for each
+scenario, each with the score the team agreed it should get (`expectedScore`, with a `tolerance`).
+Upload it on the Evaluation page (**Upload golden set**), or run
+`node eval/run.mjs --golden golden.json`. The report then shows, for every order, the agreed score,
+the score it got, the difference, and whether it is within tolerance, plus the totals per scenario.
+You can edit agreed scores on the page and download the result as a golden set. See
+[`eval/README.md`](eval/README.md#golden-data-set-the-main-check) for the format.
 
 ```bash
 node eval/run.mjs --data synthetic_order_histories_1000.zip --memory none --name offline-no-memory
@@ -297,7 +305,7 @@ memory/mock-memory.json      demo memory + feedback log to import from the Memor
 cli/score.mjs, cli/serve.mjs command-line scoring, local server
 tests/                       node:test suite (model APIs mocked)
 eval.html, js/eval-app.js     Evaluation page: upload, strategy, KPI definitions, run, report
-eval/                        evaluation harness: runner, 10 KPIs, HTML report
+eval/                        evaluation harness: runner, golden sets, 11 KPIs, HTML report
 ```
 
 ## Limitations and next steps

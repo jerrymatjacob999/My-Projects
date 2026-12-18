@@ -2,6 +2,7 @@
 // Evaluation runner: scores a labelled dataset N times per order and writes a run record.
 //
 //   node eval/run.mjs --data <dataset.zip|folder> [options]
+//   node eval/run.mjs --golden <golden.json> [options]   check every order against its agreed score
 //
 // Options
 //   --engine <provider>          offline (default) or a live provider: anthropic, openai, gemini, azure,
@@ -27,6 +28,9 @@
 //   --out <file>                 run record (default eval/runs/<name>.json)
 //   --resume                     continue an interrupted run from --out
 //   --index <csv>                index file, if not inside the dataset
+//   --golden <json>              golden data set: orders with the score the team agreed (instead of --data)
+//   --orders <folder>            where golden cases that name a "file" are read from (default: next to the JSON)
+//   --tolerance <points>         allowed difference from the agreed score, for cases without their own (default 5)
 //   --seed <n>                   sampling / perturbation seed (default 7)
 //   --expectations <json>        expectations, or a strategy exported from the Evaluation page: thresholds,
 //                                judge/scoring prompts and custom KPIs (default eval/config/expectations.json)
@@ -35,11 +39,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDataset, sampleRows, stripLeakage } from './lib/dataset.mjs';
+import { openDataset, openGolden, sampleRows, stripLeakage } from './lib/dataset.mjs';
 import { makeEngine, estimateRun } from './lib/engines.mjs';
 import { runEval } from './lib/runner.mjs';
 import { PERTURBATIONS } from './lib/perturb.mjs';
-import { expectationsFrom } from './lib/kpis.mjs';
+import { expectationsFrom, computeReport } from './lib/kpis.mjs';
 import { extractTimeline } from '../js/extractor.js';
 import { scoreHeuristic } from '../js/heuristic.js';
 import { scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS } from '../js/llm.js';
@@ -54,6 +58,9 @@ export function parseArgs(argv) {
     switch (k) {
       case '--data': a.data = v(); break;
       case '--index': a.index = v(); break;
+      case '--golden': a.golden = v(); break;
+      case '--orders': a.orders = v(); break;
+      case '--tolerance': a.tolerance = Number(v()); break;
       case '--engine': a.engine = v(); break;
       case '--model': a.model = v(); a.modelSet = true; break;
       case '--base-url': a.baseUrl = v(); break;
@@ -108,15 +115,18 @@ export async function estimate({ dataset, rows, args, memory }) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help || !args.data) {
+  if (args.help || (!args.data && !args.golden)) {
     console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').filter((l) => l.startsWith('//')).map((l) => l.slice(3)).join('\n'));
     process.exit(args.help ? 0 : 1);
   }
-  const dataset = await openDataset(args.data, { index: args.index });
+  if (args.data && args.golden) throw new Error('Use --data or --golden, not both.');
+  const expectations = expectationsFrom(JSON.parse(fs.readFileSync(args.expectations, 'utf8')));
+  const dataset = args.golden
+    ? openGolden(args.golden, { orders: args.orders, threshold: expectations.decisionThreshold ?? 70, tolerance: args.tolerance })
+    : await openDataset(args.data, { index: args.index });
   const rows = sampleRows(dataset.index, args.sample, args.seed);
   const { memory, label: memoryLabel } = loadMemory(args.memory);
   const paid = args.engine !== 'offline' || args.judge !== 'none';
-  const expectations = expectationsFrom(JSON.parse(fs.readFileSync(args.expectations, 'utf8')));
   if (args.scoringPrompt) args.systemPrompt = fs.readFileSync(args.scoringPrompt, 'utf8');
   else if (expectations.scoringSystemPrompt) args.systemPrompt = expectations.scoringSystemPrompt;
   args.customKpiCount = (expectations.customKpis || []).filter((c) => c.enabled !== false).length;
@@ -126,7 +136,10 @@ async function main() {
   const name = args.name || `${args.engine === 'offline' ? 'offline' : args.model}-${date}`;
   const out = args.out || path.join(HERE, 'runs', `${name}.json`);
 
-  console.log(`Dataset   ${dataset.index.length} orders in ${path.basename(dataset.source)}; running ${rows.length} (sample: ${args.sample})`);
+  console.log(dataset.golden
+    ? `Golden    ${dataset.golden.name}: ${dataset.index.length} orders with agreed scores (default tolerance ±${dataset.golden.tolerance}); running ${rows.length}`
+    : `Dataset   ${dataset.index.length} orders in ${path.basename(dataset.source)}; running ${rows.length} (sample: ${args.sample})`);
+  for (const n of dataset.notes || []) console.log(`          ${n}`);
   console.log(`Engine    ${args.engine === 'offline' ? 'offline heuristic' : `${args.engine}: ${args.model || '(endpoint default)'}${PROVIDERS[args.engine].effort ? `, effort ${args.effort}` : ''}`}; memory ${memoryLabel}`);
   console.log(`Plan      ${args.trials} trial(s) per order, perturbations: ${args.perturb.join(', ') || 'none'}, judge: ${args.judge}`);
   if (paid) {
@@ -153,7 +166,7 @@ async function main() {
   const run = await runEval({
     dataset, rows, engine, trials: args.trials, perturb: args.perturb, judge, seed: args.seed,
     concurrency: args.engine === 'offline' && !judge ? 1 : args.concurrency, budgetUsd: args.budgetUsd, previous,
-    meta: { name, dataset: path.basename(dataset.source), datasetOrders: dataset.index.length, sample: args.sample, memory: memoryLabel, model: args.engine === 'offline' ? 'heuristic-v1' : args.model, effort: args.engine === 'offline' ? null : args.effort, estimateUsd: Math.round(est.totalUsd * 100) / 100 },
+    meta: { name, dataset: path.basename(dataset.source), datasetOrders: dataset.index.length, sample: args.sample, memory: memoryLabel, ...(dataset.golden ? { golden: dataset.golden } : {}), model: args.engine === 'offline' ? 'heuristic-v1' : args.model, effort: args.engine === 'offline' ? null : args.effort, estimateUsd: Math.round(est.totalUsd * 100) / 100 },
     onProgress: ({ done, total, spent }) => {
       if (Date.now() - last > 2000 || done === total) { last = Date.now(); process.stdout.write(`\r  ${done}/${total} calls${paid ? `, ~$${spent.toFixed(2)}` : ''}   `); }
     },
@@ -162,6 +175,14 @@ async function main() {
   save(run);
   const errors = run.orders.flatMap((o) => o.trials).filter((t) => t?.error).length;
   console.log(`\nWrote ${path.relative(process.cwd(), out)} in ${((Date.now() - t0) / 1000).toFixed(1)}s${errors ? `; ${errors} trial(s) failed` : ''}${run.meta.stoppedByBudget ? '; STOPPED at the budget cap (use --resume to continue)' : ''}.`);
+  if (dataset.golden) {
+    const g = computeReport(run, { expectations }).kpis.find((k) => k.id === 'golden');
+    if (g?.value != null) {
+      const m = g.metrics;
+      console.log(`Golden    ${m.within} of ${m.scored} orders within tolerance (${Math.round(m.withinToleranceRate * 100)}%); average miss ${m.meanAbsError} pts; bias ${m.bias > 0 ? '+' : ''}${m.bias} pts`);
+      for (const c of g.cases.filter((x) => x.scored && !x.within).slice(0, 10)) console.log(`          ${c.caseId}${c.scenarioId ? ` (${c.scenarioId})` : ''}: agreed ${c.expected} ±${c.tolerance}, scored ${c.actual} (${c.error > 0 ? '+' : ''}${c.error})`);
+    }
+  }
   console.log(`Next: node eval/report.mjs --run ${path.relative(process.cwd(), out)} [--baseline <other run>]`);
 }
 

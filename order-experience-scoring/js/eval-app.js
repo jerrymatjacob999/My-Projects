@@ -8,6 +8,8 @@ import { runEval, runSpend } from '../eval/lib/runner.mjs';
 import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
 import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
+import { parseGolden, buildGolden, goldenTemplate, DEFAULT_TOLERANCE } from '../eval/lib/golden.mjs';
+import { bandFor } from './util.js';
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic } from './heuristic.js';
 import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels, endpointProblem, effortFor, CLAUDE_MODELS } from './llm.js';
@@ -21,8 +23,8 @@ const base = (p) => String(p).split('/').pop();
 const td = new TextDecoder();
 const DEFAULT_PROMPT = scoringSystemPrompt(80);
 const STRAT_KEY = 'oes.evalStrategy';
-const FRACTION = new Set(['balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate']);
-const UNITS = { meanAbsDelta: 'pts', meanSd: 'pts', medianScenarioSd: 'pts', auc: 'AUC', meanScore: '0–1' };
+const FRACTION = new Set(['withinToleranceRate', 'balancedAccuracy', 'inRangeRate', 'detectionRate', 'groundedRate', 'errorRate']);
+const UNITS = { meanAbsError: 'pts', meanAbsDelta: 'pts', meanSd: 'pts', medianScenarioSd: 'pts', auc: 'AUC', meanScore: '0–1' };
 const SECS_PER_CALL = { low: 8, medium: 15, high: 25, xhigh: 40, max: 60 };
 
 const S = {
@@ -94,6 +96,27 @@ async function loadZip(file) {
   return { name: file.name, rows, load, hasIndex, notes };
 }
 
+/** A golden set (JSON with a "cases" list) plus any order files its cases refer to. */
+function goldenDataset(doc, fileName, orderFiles = new Map()) {
+  const g = parseGolden(doc, { files: orderFiles, threshold: S.strategy?.expectations?.decisionThreshold ?? 70, fileName });
+  if (!g.rows.length) throw new Error(`${fileName}: no usable cases. ${g.errors.slice(0, 5).join(' ')}`);
+  const notes = [...g.notes];
+  if (g.errors.length) notes.push(`${g.errors.length} case(s) were skipped: ${g.errors.slice(0, 4).join(' ')}${g.errors.length > 4 ? ' …' : ''}`);
+  return { name: g.name, rows: g.rows, load: async (r) => g.orders.get(r.file), hasIndex: true, golden: { name: g.name, description: g.description, tolerance: g.tolerance, file: fileName }, notes };
+}
+const looksGolden = (doc) => (Array.isArray(doc?.cases) || (Array.isArray(doc) && doc.length && doc.every((c) => c && typeof c === 'object' && ('expectedScore' in c || 'expected' in c))));
+
+async function loadGoldenFiles(files) {
+  const parsed = [];
+  for (const f of files.filter((x) => /\.json$/i.test(x.name))) {
+    try { parsed.push({ f, doc: JSON.parse(await f.text()) }); } catch { throw new Error(`${f.name} is not valid JSON.`); }
+  }
+  const gold = parsed.find((p) => looksGolden(p.doc));
+  if (!gold) throw new Error('None of these files is a golden set: it needs a "cases" list, each case with an "expectedScore" and the "order". Download the template to see the format.');
+  const orderFiles = new Map(parsed.filter((p) => p !== gold).map((p) => [p.f.name, p.doc]));
+  return goldenDataset(gold.doc, gold.f.name, orderFiles);
+}
+
 async function loadFiles(files, name) {
   const jsons = files.filter((f) => /\.json$/i.test(f.name));
   const csvs = files.filter((f) => /\.csv$/i.test(f.name));
@@ -109,6 +132,11 @@ async function loadFiles(files, name) {
     return { name: `${name} + ${csv.name}`, rows: r.rows, load, hasIndex: true, notes };
   }
   const rows = [];
+  if (jsons.length <= 50) {
+    for (const f of jsons) {
+      try { if (looksGolden(JSON.parse(await f.text()))) return loadGoldenFiles(files); } catch { /* reported below */ }
+    }
+  }
   for (const f of jsons) {
     try {
       const h = JSON.parse(await f.text());
@@ -140,6 +168,7 @@ async function setDataset(promise) {
     S.dataset = null;
     $('#dataSummary').innerHTML = `<p class="err">${esc(e.message)}</p>`;
     $('#labelTable').innerHTML = '';
+    $('#goldenTools').innerHTML = '';
     updatePlan();
   }
 }
@@ -153,24 +182,81 @@ function renderDataset({ summaryOnly = false } = {}) {
     <div class="tile"><b>${count('FAILURE')}</b><span>failure</span></div>
     <div class="tile"><b>${count('CONTROL')}</b><span>control</span></div>
     <div class="tile"><b>${count('UNLABELED')}</b><span>unlabelled</span></div>
-    <div class="tile"><b>${scen}</b><span>scenarios</span></div></div>
+    <div class="tile"><b>${scen}</b><span>scenarios</span></div>
+    <div class="tile"><b>${d.rows.filter((r) => Number.isFinite(r.expectedScore)).length}</b><span>with an agreed score</span></div></div>
+    ${d.golden ? `<div class="notice info"><b>Golden set: ${esc(d.golden.name)}.</b> ${d.golden.description ? `${esc(d.golden.description)} ` : ''}Each order is scored and checked against its agreed score (default tolerance ±${d.golden.tolerance} points). The agreed scores are never shown to the scorer.</div>` : ''}
     ${d.notes.map((n) => `<div class="notice">${esc(n)}</div>`).join('')}
-    ${d.hasIndex ? '<div class="notice info">Labels come from the index only. Before scoring, the harness removes <code>orderSummary</code> (the narrative of what went wrong) from each order, and the scorer never sees file names. Only the optional LLM judge reads the narrative.</div>' : ''}`;
+    ${d.hasIndex ? `<div class="notice info">${d.golden ? 'Labels and agreed scores come from the golden set only.' : 'Labels come from the index only.'} Before scoring, the harness removes <code>orderSummary</code> (the narrative of what went wrong) from each order, and the scorer never sees file names. Only the optional LLM judge reads the narrative.</div>` : ''}`;
   if (summaryOnly) return;
-  if (!d.hasIndex && d.rows.length <= 100) {
-    $('#labelTable').innerHTML = `<h3 class="sub">Label the orders <span class="muted">(optional)</span></h3>
-      <table class="labels"><thead><tr><th>Order</th><th>Label</th><th>Scenario id <span class="muted">(orders with the same id are compared)</span></th></tr></thead><tbody>
-      ${d.rows.map((r, i) => `<tr><td>${esc(r.orderId)}<div class="muted">${esc(r.scenarioName || r.file)}</div></td>
+  const tol = goldenTolerance();
+  if (d.rows.length <= 200) {
+    $('#labelTable').innerHTML = `<h3 class="sub">Labels and agreed scores <span class="muted">(the agreed score makes an order part of the golden set; leave it empty to skip the check)</span></h3>
+      <table class="labels"><thead><tr><th>Order</th><th>Label</th><th>Scenario id <span class="muted">(orders with the same id are compared)</span></th><th>Agreed score <span class="muted">(0–100)</span></th><th>± points</th></tr></thead><tbody>
+      ${d.rows.map((r, i) => `<tr><td>${esc(r.orderId)}<div class="muted">${esc(r.scenarioName || r.file)}</div>${r.goldenNotes ? `<div class="muted">${esc(r.goldenNotes)}</div>` : ''}</td>
         <td><select data-i="${i}" data-f="label"><option value="UNLABELED">Unlabelled</option><option value="FAILURE" ${r.label === 'FAILURE' ? 'selected' : ''}>Failure</option><option value="CONTROL" ${r.label === 'CONTROL' ? 'selected' : ''}>Control (no fault)</option></select></td>
-        <td><input type="text" data-i="${i}" data-f="scenarioId" value="${esc(r.scenarioId)}" placeholder="e.g. B1"/></td></tr>`).join('')}
+        <td><input type="text" data-i="${i}" data-f="scenarioId" value="${esc(r.scenarioId)}" placeholder="e.g. B1"/></td>
+        <td><input class="num" type="number" min="0" max="100" step="any" data-i="${i}" data-f="expectedScore" value="${Number.isFinite(r.expectedScore) ? r.expectedScore : ''}" aria-label="Agreed score for ${esc(r.orderId)}"/>${Number.isFinite(r.expectedScore) ? `<div class="muted">${bandFor(Math.round(r.expectedScore))}</div>` : ''}</td>
+        <td><input class="num" type="number" min="0" step="any" data-i="${i}" data-f="tolerance" value="${Number.isFinite(r.tolerance) ? r.tolerance : ''}" placeholder="${tol}" aria-label="Tolerance for ${esc(r.orderId)}"/></td></tr>`).join('')}
       </tbody></table>`;
   } else $('#labelTable').innerHTML = '';
+  renderGoldenTools();
 }
+
+const goldenTolerance = () => S.dataset?.golden?.tolerance ?? S.dataset?.goldenTolerance ?? DEFAULT_TOLERANCE;
+function renderGoldenTools() {
+  const d = S.dataset;
+  if (!d) { $('#goldenTools').innerHTML = ''; return; }
+  const n = d.rows.filter((r) => Number.isFinite(r.expectedScore)).length;
+  const canFill = S.lastRun?.orders?.some((o) => d.rows.some((r) => r.orderId === o.orderId));
+  $('#goldenTools').innerHTML = `<div class="golden-tools">
+    <label>Default tolerance ± <input type="number" id="goldenTol" min="0" step="any" value="${goldenTolerance()}"/> points</label>
+    ${canFill ? '<button class="btn ghost small" id="fillFromRun" type="button">Fill empty agreed scores from the last run</button>' : ''}
+    <button class="btn ghost small" id="downloadGolden" type="button">Download as golden set${n ? ` (${n} with agreed scores)` : ''}</button></div>`;
+}
+$('#goldenTools').addEventListener('change', (e) => {
+  if (e.target.id !== 'goldenTol') return;
+  const v = Number(e.target.value);
+  if (!Number.isFinite(v) || v < 0) return;
+  const old = goldenTolerance();
+  for (const r of S.dataset.rows) if (!Number.isFinite(r.tolerance) || r.tolerance === old) { if (Number.isFinite(r.expectedScore)) r.tolerance = v; }
+  if (S.dataset.golden) S.dataset.golden.tolerance = v; else S.dataset.goldenTolerance = v;
+  renderDataset();
+});
+$('#goldenTools').addEventListener('click', async (e) => {
+  const d = S.dataset;
+  if (e.target.id === 'fillFromRun') {
+    const scores = new Map(S.lastRun.orders.map((o) => { const s = o.trials.filter((t) => t && !t.error).map((t) => t.score).sort((a, b) => a - b); return [o.orderId, s.length ? s[Math.floor((s.length - 1) / 2)] : null]; }));
+    let k = 0;
+    for (const r of d.rows) if (!Number.isFinite(r.expectedScore) && scores.get(r.orderId) != null) { r.expectedScore = scores.get(r.orderId); r.tolerance = goldenTolerance(); k++; }
+    renderDataset(); updatePlan();
+    toast(k ? `Filled ${k} agreed scores from the last run. Review them: they are what the scorer gave, not what the team agreed.` : 'Every order already has an agreed score.', 6000);
+  }
+  if (e.target.id === 'downloadGolden') {
+    e.target.disabled = true;
+    try {
+      const doc = await buildGolden(d.rows, d.load, { name: d.golden?.name || `Golden set from ${d.name}`, description: d.golden?.description || '', tolerance: goldenTolerance() });
+      download(`${(d.golden?.name || 'golden-set').replace(/[^\w.-]+/g, '-').toLowerCase()}.json`, JSON.stringify(doc, null, 1), 'application/json');
+    } catch (err) { toast(`Could not build the golden set: ${err.message}`, 6000); }
+    e.target.disabled = false;
+  }
+});
 
 $('#labelTable').addEventListener('change', (e) => {
   const el = e.target.closest('[data-i]');
   if (!el) return;
-  S.dataset.rows[Number(el.dataset.i)][el.dataset.f] = el.dataset.f === 'scenarioId' ? el.value.trim() : el.value;
+  const row = S.dataset.rows[Number(el.dataset.i)];
+  const f = el.dataset.f;
+  if (f === 'expectedScore' || f === 'tolerance') {
+    const v = el.value.trim() === '' ? NaN : Number(el.value);
+    if (f === 'expectedScore') {
+      if (Number.isFinite(v) && (v < 0 || v > 100)) { toast('An agreed score is a number from 0 to 100.'); el.value = Number.isFinite(row.expectedScore) ? row.expectedScore : ''; return; }
+      if (Number.isFinite(v)) { row.expectedScore = v; row.expectedBand = bandFor(Math.round(v)); if (!Number.isFinite(row.tolerance)) row.tolerance = goldenTolerance(); } else { delete row.expectedScore; delete row.expectedBand; }
+    } else if (Number.isFinite(v) && v >= 0) row.tolerance = v; else delete row.tolerance;
+    renderDataset();
+    updatePlan();
+    return;
+  }
+  row[f] = f === 'scenarioId' ? el.value.trim() : el.value;
   renderDataset({ summaryOnly: true });
   updatePlan();
 });
@@ -184,6 +270,9 @@ $('#folderInput').addEventListener('change', (e) => {
   e.target.value = '';
 });
 $('#samplesBtn').addEventListener('click', () => setDataset(loadSamples()));
+$('#goldenInput').addEventListener('change', (e) => { const fs = [...e.target.files]; if (fs.length) setDataset(loadGoldenFiles(fs)); e.target.value = ''; });
+$('#goldenSampleBtn').addEventListener('click', () => setDataset((async () => goldenDataset(await (await fetch('eval/golden/sample-golden.json')).json(), 'sample-golden.json'))()));
+$('#goldenTemplateBtn').addEventListener('click', () => download('golden-set-template.json', JSON.stringify(goldenTemplate(), null, 2), 'application/json'));
 const drop = $('#drop');
 ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
@@ -641,7 +730,7 @@ async function startRun({ resume = false } = {}) {
       yieldEvery: st.engine === 'offline' ? 40 : 1,
       previous: resume ? S.lastRun : undefined,
       shouldStop: () => S.cancel,
-      meta: { name: resume ? S.lastRun.meta.name : name, dataset: S.dataset.name, datasetOrders: S.dataset.rows.length, sample: sampleSpec(), memory: S.memoryLabel, model: st.engine === 'offline' ? 'heuristic-v1' : st.model, effort: st.engine === 'offline' ? null : st.effort, scoringPrompt: st.scoringPrompt ? 'custom' : 'default', estimateUsd: Math.round(S.plan.est.totalUsd * 100) / 100 },
+      meta: { name: resume ? S.lastRun.meta.name : name, dataset: S.dataset.name, datasetOrders: S.dataset.rows.length, sample: sampleSpec(), memory: S.memoryLabel, model: st.engine === 'offline' ? 'heuristic-v1' : st.model, effort: st.engine === 'offline' ? null : st.effort, scoringPrompt: st.scoringPrompt ? 'custom' : 'default', ...(S.dataset.rows.some((r) => Number.isFinite(r.expectedScore)) ? { golden: { name: S.dataset.golden?.name || S.dataset.name, tolerance: goldenTolerance() } } : {}), estimateUsd: Math.round(S.plan.est.totalUsd * 100) / 100 },
       onProgress: ({ done, total, spent }) => {
         const pct = Math.round((done / total) * 100);
         $('#bar').style.width = `${pct}%`;
@@ -677,6 +766,7 @@ async function showReport(run, baseline) {
   readStrategyForm();
   const report = computeReport(run, { baseline, expectations: S.strategy.expectations });
   S.lastReport = report; S.lastRun = run;
+  if (S.dataset) renderGoldenTools();
   S.lastHtml = renderHtml(report);
   const counts = report.kpis.reduce((o, k) => ({ ...o, [k.status]: (o[k.status] || 0) + 1 }), {});
   $('#stepReport').hidden = false;

@@ -393,6 +393,7 @@
   }
  },
  "thresholds": {
+    "golden": { "metric": "withinToleranceRate", "pass": 0.9, "warn": 0.75, "higherIsBetter": true, "also": [{ "metric": "meanAbsError", "pass": 5, "warn": 8, "higherIsBetter": false }] },
   "accuracy": {
    "metric": "balancedAccuracy",
    "pass": 0.85,
