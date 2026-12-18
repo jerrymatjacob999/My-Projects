@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isChangeLog, convertChangeLog, convertGoldenSet } from '../eval/lib/changelog-convert.mjs';
+import { isChangeLog, convertChangeLog, convertGoldenSet, isOutdatedConversion, CONVERTER_VERSION } from '../eval/lib/changelog-convert.mjs';
 import { orderFormatProblem } from '../js/util.js';
 import { extractTimeline } from '../js/extractor.js';
 import { parseGolden } from '../eval/lib/golden.mjs';
@@ -114,6 +114,25 @@ test('a golden set keeps its cases and agreed scores; case notes never reach the
   const again = convertGoldenSet(r.doc);
   assert.equal(again.converted, 0);
   assert.deepEqual(again.doc.cases, r.doc.cases);
+});
+
+test('a golden set converted by an older version of the converter is flagged, a fresh one is not', () => {
+  const fresh = convertChangeLog(base());
+  assert.equal(fresh.conversion.converterVersion, CONVERTER_VERSION);
+  assert.equal(isOutdatedConversion(fresh), false);
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.conversion.converterVersion; // version 1 wrote no version number
+  assert.equal(isOutdatedConversion(old), true);
+  assert.equal(isOutdatedConversion({ orderId: 'X', changeGroup: [] }), false); // not converted at all
+
+  const doc = (order) => ({ goldenSet: 'g', cases: [{ caseId: 'C1', expectedScore: 45, label: 'FAILURE', order }, { caseId: 'C2', expectedScore: 45, label: 'FAILURE', order: fresh }] });
+  const ok = parseGolden(doc(fresh));
+  assert.equal(ok.outdatedConversions, 0);
+  assert.deepEqual(ok.warnings, []);
+  const stale = parseGolden(doc(old));
+  assert.equal(stale.outdatedConversions, 1);
+  assert.match(stale.warnings[0], /^1 of the 2 orders .* older version of the app/);
+  assert.equal(stale.notes[0], stale.warnings[0]);
 });
 
 test('the convert CLI writes a golden set the run CLI accepts', () => {

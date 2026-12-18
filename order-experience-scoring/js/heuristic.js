@@ -49,7 +49,7 @@ export const LOST_SERVICE = { assistance: -30, meal: -20, paid: -15, standard: -
 // Order integrity and servicing defects, in severity tiers (minor -5, moderate -10/-15,
 // major -20/-25, critical -30 and over). See eval/README.md for the golden-set fit.
 export const DEFECT = {
-  paymentFailed: -20, paymentFailedAfterTicketing: -15,
+  paymentFailed: -20, paymentFailedAfterTicketing: -15, paymentNothingCollected: -15,
   duplicateCharge: -35,
   deniedBoarding: -25, deniedBoardingCheckedIn: -5, deniedBoardingVoluntary: 0,
   cabinDowngrade: -30,
@@ -88,6 +88,7 @@ export function basePoints(e) {
       const what = (f.services || []).join(', ');
       if (f.unconfirmed) add(worst, `Booked service left unconfirmed (${what})`);
       else if (f.lostInRebooking) add(worst, `Booked service${f.count > 1 ? 's' : ''} not carried over to the new flight (${what})`);
+      else if (f.seatsLost) add(worst, 'Held seats no longer exist on the new aircraft');
       else add(f.worst === 'paid' ? DEFECT.serviceUnfulfillable : Math.min(worst, LOST_SERVICE.paid), `Booked service not delivered (${what})`);
       if ((f.count || 1) > 1) add(-3, `${f.count} services affected`);
       break;
@@ -146,6 +147,7 @@ export function basePoints(e) {
     case 'PAYMENT_FAILED':
       add(DEFECT.paymentFailed, `Payment failed at ${f.stage || 'authorisation'} (${String(f.status || '').toLowerCase().replace(/_/g, ' ')})`);
       if (f.afterConfirmation) add(DEFECT.paymentFailedAfterTicketing, 'The ticket had already been issued: the trip is now at risk');
+      if (f.nothingCollected) add(DEFECT.paymentNothingCollected, 'The order is still live and nothing has been collected for it');
       break;
     case 'DUPLICATE_CHARGE': add(DEFECT.duplicateCharge, 'Customer charged twice for the same thing'); break;
     case 'DENIED_BOARDING':
@@ -175,14 +177,19 @@ export function basePoints(e) {
     case 'ORPHANED_SERVICE': add(DEFECT.orphanedService, 'Booked services attached to no flight on this order'); break;
     case 'SERVICE_UNFULFILLABLE':
       add(DEFECT.serviceUnfulfillable, f.undeliveredAfterTravel ? 'Paid service never delivered, and nothing raised' : 'Service sold that the flight cannot deliver');
-      if (f.paid && !f.undeliveredAfterTravel) add(DEFECT.serviceUnfulfillablePaid, 'The customer paid extra for it');
+      if (f.paid && (!f.undeliveredAfterTravel || f.recordedUndelivered)) add(DEFECT.serviceUnfulfillablePaid, 'The customer paid extra for it');
       break;
     case 'CASE_UNWORKED':
       if (f.withCareMissing) add(DEFECT.caseUnworkedWithCareMissing, 'The care case was never picked up (scored mainly on the missing care)');
       else add(f.urgent ? DEFECT.caseUnworkedUrgent : DEFECT.caseUnworked, `${f.urgent ? 'Urgent work' : 'Work'} item left unassigned`);
       break;
     case 'COMMITMENT_MISSED': add(DEFECT.commitmentMissed, 'A promise made to the customer was not kept'); break;
-    case 'NOTIFICATION_FAILED': add(f.disruption ? DEFECT.notificationFailedDisruption : DEFECT.notificationFailed, f.disruption ? 'Customer never told about the disruption' : 'Message never reached the customer'); break;
+    case 'NOTIFICATION_FAILED': {
+      // weeks before departure there is still time to tell the customer; days before, they may travel on old information
+      const urgent = f.disruption && f.urgent !== false;
+      add(urgent ? DEFECT.notificationFailedDisruption : DEFECT.notificationFailed, urgent ? 'Customer never told about the disruption' : f.disruption ? `Customer not told about the change (${f.hoursToDeparture != null ? `${Math.round(f.hoursToDeparture / 24)} days` : 'some time'} before departure, still recoverable)` : 'Message never reached the customer');
+      break;
+    }
     case 'INFORMATION_INCONSISTENT': add(DEFECT.informationInconsistent, 'Customer given conflicting information'); break;
     case 'COMPENSATION_UNASSESSED': add(DEFECT.compensationUnassessed, 'Compensation owed for the disruption was never assessed'); break;
     case 'COMPENSATION_DUPLICATE': add(0, 'Compensation paid twice: a cost to the airline, no harm to the customer'); break;

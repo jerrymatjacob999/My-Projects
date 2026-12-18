@@ -58,6 +58,14 @@ golden set with such orders shows **Convert to versioned histories and load**; t
 golden set** to keep the converted file. A golden set keeps its cases, agreed scores and notes; only
 the orders change.
 
+Each converted order records the converter version in `conversion.converterVersion`. When the app
+improves the converter, a file converted earlier misses what the scorer now reads: the first version
+kept payments, tickets and notifications only as text notes, so those orders score too high. Loading
+such a file shows a red **Check this file first** warning, and the report's golden-set finding says
+the results are not reliable. Load the original change-log file again instead: the app converts it
+with the current rules. Keep the change-log file as the master copy and treat a downloaded converted
+file as a snapshot.
+
 The conversion is mechanical and the same for every order. It never reads a scenario, label, agreed
 score or case note. Earlier values are rebuilt from each change's `oldValue`.
 
@@ -124,26 +132,36 @@ when the order is last seen.
 | Defect | Production flag or record | Converted change log |
 |---|---|---|
 | Payment failed | `paymentFunctions[].paymentStatus` DECLINED, AUTHORIZATION_EXPIRED, SETTLEMENT_FAILED; `ticketedBeforeSettlementInd` | same |
-| Charged twice | `paymentFunctions[].attributeExtensions.retryOfPaymentId`, both SETTLED | same |
+| Charged twice | `paymentFunctions[].attributeExtensions.retryOfPaymentId` or `retryOfPaymentRefId`, both SETTLED | same |
+| Fee for an airline-caused change | a new payment with `paymentPurpose` CHANGE_FEE or FARE_DIFFERENCE after a cancellation or disruption | same |
 | Ticket not reissued | an active, unflown flight with no open coupon in `tickets` | same |
-| Denied boarding | service item `serviceStatus` DENIED_BOARDING, `deniedBoardingTypeCode`, `checkedInInd` | `boardingStatuses` |
+| Rebooked after a cancellation | a REPLACES relationship, or a new segment on the same journey (`productSubType` JOURNEY) as a segment with `cancelledInd`; `involuntaryRebookInd`, `involuntaryRerouteInd`, `passengerAcceptanceStatus` NOT_REQUESTED | same |
+| Denied boarding | service item `serviceStatus` DENIED_BOARDING or `boardingStatus` DENIED_BOARDING_INVOLUNTARY, `deniedBoardingTypeCode`, `checkedInInd` | `boardingStatuses` |
 | Cabin downgrade | `involuntaryDowngradeInd` without `passengerConsentInd` | fare conditions cabin |
-| Fare conditions worse | `allowanceReducedInd`; fare component `repricedDuringInvoluntaryRebookInd` not notified | fare conditions |
-| Missed connection | `connectionBrokenInd` | `connections` and arrival times |
+| Fare conditions worse | `allowanceReducedInd`; fare component `repricedDuringInvoluntaryRebookInd` not notified; during an involuntary rebook, a higher `orderRules` fee, `refundDescription` or `allowedModificationInd` turned off, fewer `freeBaggageAllowance.pieces` | fare conditions |
+| Missed connection | `connectionBrokenInd`; journey `connections` with `minimumConnectionMinutes` against arrival and departure times | `connections` and arrival times |
 | Overnight or unsociable rebook | `overnightRebookInd`, `unsociableHourInd`, `hotelOfferedInd`, or the airport local times | local times |
-| Service not delivered | `UNABLE_TO_FULFIL`, `fulfilmentFailureReasonCode`; a paid extra still open after the journey was flown | seat type on the aircraft |
+| Service not delivered | `UNABLE_TO_FULFIL`, `fulfilmentFailureReasonCode`, `deliveredInd` false; a paid extra still open after the journey was flown; a lie-flat seat (`serviceTypeCode` LFLT) on a cabin whose `cabinSeatTypes` has none; held seats off the new `seatMap` | seat type on the aircraft |
 | Service attached to no flight | `travellerActiveInOrderInd` false, `expectedOrderRefId` | `externalOrderRef`, missing parent |
-| Partner never confirmed | `slaBreachedInd`, `fulfilmentStatus` UNKNOWN, `retryCount`, `escalatedInd`; traveller `formatValidInd` false | `partnerMessages`, frequent-flyer status |
-| Change left half done | order `transactionState` PARTIALLY_APPLIED or FAILED | `transactions`, processing state |
-| Customer not told | `passengerNotifiedInd` false on a schedule change | `notifications` |
-| Compensation not assessed | `compensationAssessedInd` false | flown with arrival 3h+ late |
-| Compensation paid twice | same `eventReference` again without `priorPayoutCheckPerformedInd` | same reason twice |
-| Documents not rechecked | `transitDocumentCheckPerformedInd` false | `documentChecks` older than the reroute |
-| Queue not worked, promise missed, message undelivered, conflicting answers, bad passenger data | operational and call notes | `servicingCases`, `exceptions`, `notifications`, `channelViews` |
+| Partner never confirmed | `slaBreachedInd`, `fulfilmentStatus` or `deliveryStatus` UNKNOWN, `retryCount` or `partnerRequestAttempts`, `transferConfirmationStatus`, `escalatedInd`; traveller `formatValidInd` false; `fqtvTransmissionStatus` REJECTED, `loyaltyTierRecognisedByOperatingCarrierInd` false | `partnerMessages`, frequent-flyer status |
+| Change left half done | order `transactionState` or `processingState` PARTIALLY_APPLIED or FAILED, with `failedStep`, `pendingSteps`, `rollbackPerformedInd` | `transactions`, processing state |
+| Customer not told | `passengerNotifiedInd` false or `notificationDeliveryStatus` FAILED on a schedule change, delay or cancellation; costs less when departure is more than 3 days away | `notifications` |
+| Compensation not assessed | `compensationAssessedInd` false; a flown journey with `delayMinutes` 180 or more and no compensation or goodwill voucher | flown with arrival 3h+ late |
+| Refund late or short | refund item `committedByDate`, or `refundRequestDate` + `quotedTimelineMaxDays` (`quotedTimelineBasis` BUSINESS_DAYS), passed while still pending; a negative final `outstandingBalanceAmount` after the refund | refunds |
+| Compensation paid twice | same `eventReference` or `eventFlightSegmentID` again with a new `compensationReference`, without `priorPayoutCheckPerformedInd` | same reason twice |
+| Documents not rechecked | `transitDocumentCheckPerformedInd` or `documentRecheckPerformedInd` false with `newTransitCountryCodes` | `documentChecks` older than the reroute |
+| Queue not worked, promise missed, message undelivered, conflicting answers, bad passenger data | operational and call notes; note `attributeExtensions` `caseStatus` UNASSIGNED with `targetResponseMinutes`, `commitmentDueDateTime`, `orderVersionViewed` older than the order | `servicingCases`, `exceptions`, `notifications`, `channelViews` |
 
 Times in production orders are UTC with the airport offset in `timeZone`; overnight and unsociable
 hours are judged in local time. Note-based rules match common operational phrasing. A model reads the
 notes as written, so it can catch wording the rules miss.
+
+**When the order was looked at.** Late refunds, missed promises and unworked queues depend on when
+the order is judged. By default that is the time of the last change. If your golden cases are judged
+"as of" a later date, add it to each order as `retrievedAt` (an ISO time, for example
+`"retrievedAt": "2026-12-22T09:00:00Z"`). The scorer reads it; it never reads `orderSummary`, so a
+date written only there is not seen. Without `retrievedAt`, cases such as "refund still pending a
+week after the promised date" can only be judged on what had happened by the last change.
 
 ### Calibration
 
@@ -157,11 +175,17 @@ Measured with the offline engine:
 
 | Check | Before | After |
 |---|---|---|
-| "What went wrong" golden set, 41 cases: within ±5 of the agreed score | 1 | 18 |
-| … within ±10 | 4 | 35 |
-| … average miss | 26.3 | 6.0 |
+| "What went wrong" golden set v1 (flat change log, converted), 41 cases: within ±5 of the agreed score | 1 | 19 |
+| … average miss | 26.3 | 5.6 |
+| "What went wrong" golden set v2 (production versioned histories), within ±5 | 5 | 26 |
+| … within ±10 | 8 | 39 |
+| … average miss | 23.1 | 4.9 |
 | 1,000 synthetic production orders: failures scored below 70 | 386 of 820 | 736 of 820 |
 | … no-fault controls wrongly scored below 70 | 1 of 180 | 12 of 180 |
+
+The v2 cases that still miss by more than 5 are mostly judged "as of" a date that exists only in
+their summary (add `retrievedAt`, above), or are scored differently from a similar case elsewhere in
+the set (an overdue refund costs 25 points in one case and less in another).
 
 The points were fitted on the 41-case golden set, so its figures flatter the scorer. The 1,000-order
 set was used only to check that the rules read production flags and that controls stay Good. A

@@ -41,6 +41,7 @@ code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 
 .summary .tile b { display: block; font-size: 18px; color: var(--ink); }
 .summary .tile span { font-size: 12px; color: var(--ink-3); }
 .notice { margin-top: 10px; font-size: 13px; padding: 8px 12px; border-radius: 8px; background: #fff8e6; border: 1px solid #f6dfa7; color: #6b4a00; }
+.notice.bad { background: #fdecec; border-color: #f1b9b9; color: #7a1f1f; }
 .notice.info { background: var(--teal-50); border-color: #bcd9df; color: var(--teal-900); }
 
 .tablewrap { overflow-x: auto; }

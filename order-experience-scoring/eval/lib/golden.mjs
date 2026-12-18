@@ -23,6 +23,7 @@
 // A bare array of cases is accepted too, and so are "expected", "expected_score" and "history".
 
 import { bandFor, orderFormatProblem, ORDER_FORMAT_HELP } from '../../js/util.js';
+import { isOutdatedConversion } from './changelog-convert.mjs';
 
 export const DEFAULT_TOLERANCE = 5;
 const num = (v) => (v === '' || v == null ? NaN : Number(v));
@@ -35,7 +36,9 @@ export const isOrderHistory = (h) => !orderFormatProblem(h);
  * @param doc        the parsed JSON
  * @param opts.files Map(fileName -> order history) for cases that reference a file
  * @param opts.threshold  score below which an order counts as a bad experience (for derived labels)
- * @returns { name, description, tolerance, rows, orders: Map(file -> history), notes, errors, formatHelp }
+ * @returns { name, description, tolerance, rows, orders: Map(file -> history), notes, errors, formatHelp, outdatedConversions }
+ *          outdatedConversions counts orders converted by an earlier version of the change-log
+ *          converter; warnings (also in notes) explains what that does to their scores.
  *          formatHelp explains the order format once when any case was skipped for its shape.
  *          rows are index rows (file, orderId, label, scenarioId, …, expectedScore, tolerance).
  */
@@ -75,8 +78,16 @@ export function parseGolden(doc, { files = new Map(), threshold = 70, fileName =
       expectedScore: expected, tolerance: tol, expectedBand: bandFor(Math.round(expected)), goldenNotes: c.notes ? String(c.notes) : '',
     });
   });
+  const outdatedConversions = [...orders.values()].filter(isOutdatedConversion).length;
+  const warnings = outdatedConversions ? [outdatedWarning(outdatedConversions, rows.length)] : [];
+  notes.unshift(...warnings);
   if (rows.some((r) => r.labelDerived)) notes.push(`Cases without a label are labelled from their expected score: below ${threshold} is a bad experience (FAILURE), ${threshold} or more is CONTROL.`);
-  return { name: String(doc?.goldenSet || doc?.name || fileName), description: String(doc?.description || ''), tolerance: defTol, rows, orders, notes, errors, formatHelp };
+  return { name: String(doc?.goldenSet || doc?.name || fileName), description: String(doc?.description || ''), tolerance: defTol, rows, orders, notes, errors, formatHelp, outdatedConversions, warnings };
+}
+
+/** Plain-language warning for orders converted by an earlier version of the change-log converter. */
+export function outdatedWarning(n, total) {
+  return `${n === total ? `All ${n} orders` : `${n} of the ${total} orders`} in this golden set were converted from a flat change log by an older version of the app. That version kept payments, tickets, notifications and other records only as text notes, which the scoring rules do not read, so these orders score too high and the golden-set results are not reliable. Load the original change-log file instead: the app converts it again with the current rules (on the command line: node eval/convert.mjs <original file>).`;
 }
 
 /** Rows read from an index CSV can carry golden columns too: expectedScore and tolerance. */
