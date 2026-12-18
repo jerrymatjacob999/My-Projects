@@ -49,7 +49,7 @@ function defaultStrategy() {
   return {
     engine: 'offline', model: 'claude-opus-5-5', effort: 'high', memory: 'none',
     trials: 3, sampleMode: 'all', sampleN: 3, perturb: ['rename', 'shift', 'reid'],
-    judge: false, judgeModel: '', baseUrl: '', authHeader: '', authPrefix: '', concurrency: 4, budget: '', baseline: '', runName: '', seed: 7,
+    judge: false, judgeModel: '', judgeEngine: 'same', judgeBaseUrl: '', judgeAuthHeader: '', judgeAuthPrefix: '', baseUrl: '', authHeader: '', authPrefix: '', concurrency: 4, budget: '', baseline: '', runName: '', seed: 7,
     scoringPrompt: null, judgePrompt: null,
     expectations: JSON.parse(JSON.stringify(S.defaults)),
   };
@@ -287,8 +287,8 @@ drop.addEventListener('drop', (e) => {
 function readAppSettings() { try { return JSON.parse(localStorage.getItem('oes.settings') || '{}'); } catch { return {}; } }
 
 const live = (engine = $('#engine').value) => engine !== 'offline';
-// whose key the key box holds: the scoring provider, or Claude for the judge when scoring offline
-const keyEngine = () => (live() ? $('#engine').value : 'anthropic');
+// the step 2 key box holds the scoring provider's key; the judge has its own box in step 3
+const keyEngine = () => $('#engine').value;
 const pname = (engine = $('#engine').value) => (PROVIDERS[engine]?.label || engine).split(' (')[0];
 $('#engine').innerHTML = Object.entries(PROVIDERS).filter(([k]) => k !== 'offline').reduce((h, [k, v]) => `${h}<option value="${k}">${esc(v.label)} (live, paid)</option>`, '<option value="offline">Offline heuristic (free)</option>');
 
@@ -302,7 +302,6 @@ function savedProfile(engine) {
 /** Settings for one call, from the form. */
 function connection(model) {
   const engine = keyEngine();
-  if (!live()) return { provider: 'anthropic', apiKey: $('#apiKey').value.trim(), model: model || $('#judgeModel').value.trim() || 'claude-opus-5-5' };
   return { provider: engine, apiKey: $('#apiKey').value.trim(), model: model || $('#model').value.trim(), baseUrl: $('#baseUrl').value.trim(), authHeader: $('#authHeader').value.trim(), authPrefix: $('#authPrefix').value.trim() };
 }
 function initKey() {
@@ -310,7 +309,7 @@ function initKey() {
   const prof = savedProfile(engine);
   $('#apiKey').value = prof?.apiKey || '';
   $('#rememberKey').checked = !!prof?.apiKey;
-  if (!live()) { $('#keyStatus').textContent = prof?.apiKey ? 'Using the Claude key saved in this browser (for the LLM judge).' : ''; return; }
+  if (!live()) { $('#apiKey').value = ''; $('#rememberKey').checked = false; $('#keyStatus').textContent = ''; return; }
   if (prof && !S.strategy.baseUrl && prof.baseUrl) $('#baseUrl').value = prof.baseUrl;
   if (prof && !S.strategy.authHeader && prof.authHeader) $('#authHeader').value = prof.authHeader;
   if (prof && !S.strategy.authPrefix && prof.authPrefix) $('#authPrefix').value = prof.authPrefix;
@@ -319,16 +318,19 @@ function initKey() {
 $('#rememberKey').addEventListener('change', persistKey);
 $('#apiKey').addEventListener('change', () => { persistKey(); updatePlan(); });
 $('#apiKey').addEventListener('input', () => updatePlan());
-function persistKey() {
-  const engine = keyEngine();
+/** Saves a provider's key and endpoint into the Scoring page's settings (each provider keeps its own). */
+function saveProfile(engine, fields) {
   const app = readAppSettings();
-  const c = connection();
-  const fields = live() ? { apiKey: $('#rememberKey').checked ? c.apiKey : '', model: c.model, baseUrl: c.baseUrl, authHeader: c.authHeader, authPrefix: c.authPrefix } : { apiKey: $('#rememberKey').checked ? c.apiKey : '' };
   if (!app.provider) app.provider = 'anthropic';
   if (app.provider === engine) Object.assign(app, fields);
   else app.profiles = { ...(app.profiles || {}), [engine]: { ...(app.profiles?.[engine] || {}), ...fields } };
   app.providersVersion = 2;
   localStorage.setItem('oes.settings', JSON.stringify(app));
+}
+function persistKey() {
+  if (!live()) return;
+  const c = connection();
+  saveProfile(keyEngine(), { apiKey: $('#rememberKey').checked ? c.apiKey : '', model: c.model, baseUrl: c.baseUrl, authHeader: c.authHeader, authPrefix: c.authPrefix });
 }
 function keyProblem() {
   const p = PROVIDERS[keyEngine()];
@@ -360,6 +362,96 @@ $('#loadModels').addEventListener('click', async () => {
 });
 
 const modelBox = modelPicker($('#modelPick'), $('#model'));
+
+// ------------------------------------------------------------------ LLM judge: any provider and model
+const judgeModelBox = modelPicker($('#judgeModelPick'), $('#judgeModel'));
+$('#judgeEngine').innerHTML = '<option value="same">Same as scoring (provider and key from step 2)</option>'
+  + Object.entries(PROVIDERS).filter(([k]) => k !== 'offline').map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+/** The provider the judge calls. */
+const judgeProvider = () => ($('#judgeEngine').value === 'same' ? $('#engine').value : $('#judgeEngine').value);
+/** Settings for a judge call: the scoring connection, or the judge's own provider, key and endpoint. */
+function judgeConnection() {
+  const sel = $('#judgeEngine').value;
+  const model = $('#judgeModel').value.trim();
+  const common = { effort: 'medium', maxTokens: 8000 };
+  if (sel === 'same') { const c = connection(); return { ...c, model: model || c.model, ...common }; }
+  return { provider: sel, apiKey: $('#judgeKey').value.trim(), model: model || PROVIDERS[sel].models[0] || '', baseUrl: $('#judgeBaseUrl').value.trim(), authHeader: $('#judgeAuthHeader').value.trim(), authPrefix: $('#judgeAuthPrefix').value.trim(), ...common };
+}
+/** What stops the judge from running, or ''. */
+function judgeProblem() {
+  if (!$('#judge').checked) return '';
+  const c = judgeConnection();
+  const p = PROVIDERS[c.provider];
+  if (!p || c.provider === 'offline') return 'Choose a provider for the LLM judge in step 3.';
+  const where = $('#judgeEngine').value === 'same' ? 'step 2' : 'step 3';
+  if (!c.apiKey && !p.keyOptional) return `Add the ${pname(c.provider)} API key for the LLM judge in ${where}.`;
+  if (p.needsBaseUrl && !c.baseUrl) return `The LLM judge (${pname(c.provider)}) needs an endpoint URL in ${where}.`;
+  const bad = endpointProblem(c.baseUrl);
+  if (bad) return bad;
+  if (p.api === 'openai' && !c.model && c.provider !== 'azure') return 'Choose a model for the LLM judge in step 3.';
+  return '';
+}
+/** Shows the judge's key and endpoint boxes only when it uses its own provider. */
+function syncJudgeFields() {
+  const sel = $('#judgeEngine');
+  const sameOpt = sel.querySelector('option[value=same]');
+  sameOpt.disabled = !live();
+  // offline scoring has no provider to share: the judge moves to Claude, and back once scoring is live
+  if (!live() && sel.value === 'same') { sel.value = 'anthropic'; S.judgeAuto = true; judgeModelBox.set(''); initJudgeKey(); }
+  else if (live() && S.judgeAuto && sel.value === 'anthropic') { sel.value = 'same'; S.judgeAuto = false; judgeModelBox.set(''); initJudgeKey(); }
+  const own = sel.value !== 'same';
+  const prov = judgeProvider();
+  const p = PROVIDERS[prov] || PROVIDERS.anthropic;
+  $('#judgeBox').hidden = !$('#judge').checked;
+  $('#judgeKeyRow').hidden = !own;
+  $('#judgeEndpointRow').hidden = !own || p.api !== 'openai';
+  $('#judgeKeyLabel').textContent = `${pname(prov)} API key for the judge${p.keyOptional ? ' (optional)' : ''}`;
+  $('#judgeBaseOpt').textContent = p.needsBaseUrl ? `(required) ${p.baseUrlHint || ''}` : `(optional; default ${p.baseUrl || 'none'})`;
+  $('#judgeBaseUrl').placeholder = p.baseUrl || 'https://…';
+  const current = judgeModelBox.get();
+  judgeModelBox.setOptions(S.judgeModelCache?.[prov] || p.models, { blankLabel: own ? '' : 'Same as the scoring model' });
+  if (own && !current && p.models[0]) judgeModelBox.set(p.models[0]);
+  $('#judgeModel').placeholder = p.models.length ? '' : prov === 'azure' ? 'Optional: the deployment is in the URL' : 'Type the model id, or click Load models';
+}
+/** Fills the judge's key and endpoint from what this browser saved for that provider. */
+function initJudgeKey() {
+  const sel = $('#judgeEngine').value;
+  if (sel === 'same') { $('#judgeKey').value = ''; $('#rememberJudgeKey').checked = false; $('#judgeStatus').textContent = ''; return; }
+  const prof = savedProfile(sel);
+  $('#judgeKey').value = prof?.apiKey || '';
+  $('#rememberJudgeKey').checked = !!prof?.apiKey;
+  if (!S.strategy.judgeBaseUrl) $('#judgeBaseUrl').value = prof?.baseUrl || '';
+  if (!S.strategy.judgeAuthHeader) $('#judgeAuthHeader').value = prof?.authHeader || '';
+  if (!S.strategy.judgeAuthPrefix) $('#judgeAuthPrefix').value = prof?.authPrefix || '';
+  $('#judgeStatus').textContent = prof?.apiKey ? `Using the ${pname(sel)} key saved in this browser.` : '';
+}
+function persistJudgeKey() {
+  const c = judgeConnection();
+  if ($('#judgeEngine').value === 'same') return;
+  saveProfile(c.provider, { apiKey: $('#rememberJudgeKey').checked ? c.apiKey : '', baseUrl: c.baseUrl, authHeader: c.authHeader, authPrefix: c.authPrefix });
+}
+$('#testJudge').addEventListener('click', async () => {
+  const problem = judgeProblem();
+  if (problem) { $('#judgeStatus').innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
+  $('#judgeStatus').textContent = 'Testing…';
+  try {
+    const r = await callModel({ ...judgeConnection(), maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
+    $('#judgeStatus').innerHTML = `<span class="ok">✓ The judge is connected to ${esc(r.model)}.</span>`;
+  } catch (e) { $('#judgeStatus').innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`; }
+});
+$('#loadJudgeModels').addEventListener('click', async () => {
+  const c = judgeConnection();
+  const p = PROVIDERS[c.provider];
+  const problem = !c.apiKey && !p.keyOptional ? 'Enter the judge key first.' : p.needsBaseUrl && !c.baseUrl ? 'Enter the judge endpoint URL first.' : endpointProblem(c.baseUrl);
+  if (problem) { $('#judgeStatus').innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
+  $('#judgeStatus').textContent = 'Loading models…';
+  try {
+    const ids = await listModels(c);
+    S.judgeModelCache = { ...(S.judgeModelCache || {}), [c.provider]: ids };
+    syncJudgeFields(); readStrategyForm(); updatePlan();
+    $('#judgeStatus').innerHTML = `<span class="ok">✓ ${ids.length} models available for the judge.</span>`;
+  } catch (e) { $('#judgeStatus').innerHTML = `<span class="err">✗ Could not list models: ${esc(e.message)} You can still type the model id.</span>`; }
+});
 /** Model suggestions and field states for the chosen engine. */
 function syncEngineFields() {
   const engine = $('#engine').value;
@@ -408,7 +500,11 @@ function bindStrategyForm() {
   $('#trials').value = st.trials; $('#sampleMode').value = st.sampleMode; $('#sampleN').value = st.sampleN;
   $('#threshold').value = st.expectations.decisionThreshold ?? 70;
   $$('input[name=perturb]').forEach((c) => { c.checked = st.perturb.includes(c.value); });
-  $('#judge').checked = st.judge; $('#judgeModel').value = st.judgeModel; $('#concurrency').value = st.concurrency;
+  $('#judge').checked = st.judge; $('#concurrency').value = st.concurrency;
+  $('#judgeEngine').value = st.judgeEngine && (st.judgeEngine === 'same' || PROVIDERS[st.judgeEngine]) ? st.judgeEngine : 'same';
+  $('#judgeBaseUrl').value = st.judgeBaseUrl || ''; $('#judgeAuthHeader').value = st.judgeAuthHeader || ''; $('#judgeAuthPrefix').value = st.judgeAuthPrefix || '';
+  $('#judgeModel').value = st.judgeModel || '';
+  syncJudgeFields(); judgeModelBox.set(st.judgeModel || (st.judgeEngine && st.judgeEngine !== 'same' ? judgeModelBox.get() : '')); initJudgeKey();
   $('#budget').value = st.budget; $('#runName').value = st.runName; $('#seed').value = st.seed;
   $('#scoringPrompt').value = st.scoringPrompt ?? DEFAULT_PROMPT;
   $('#judgePrompt').value = st.judgePrompt ?? DEFAULT_JUDGE_SYSTEM;
@@ -425,7 +521,8 @@ function readStrategyForm() {
   st.sampleMode = $('#sampleMode').value; st.sampleN = Math.max(1, Number($('#sampleN').value) || 1);
   st.expectations.decisionThreshold = Math.max(1, Math.min(100, Number($('#threshold').value) || 70));
   st.perturb = $$('input[name=perturb]:checked').map((c) => c.value);
-  st.judge = $('#judge').checked; st.judgeModel = $('#judgeModel').value.trim();
+  st.judge = $('#judge').checked; st.judgeModel = $('#judgeModel').value.trim(); st.judgeEngine = $('#judgeEngine').value;
+  st.judgeBaseUrl = $('#judgeBaseUrl').value.trim(); st.judgeAuthHeader = $('#judgeAuthHeader').value.trim(); st.judgeAuthPrefix = $('#judgeAuthPrefix').value.trim();
   st.concurrency = Math.max(1, Math.min(16, Number($('#concurrency').value) || 1));
   st.budget = $('#budget').value; st.runName = $('#runName').value.trim(); st.seed = Number($('#seed').value) || 7;
   st.baseline = $('#baseline').value === '__upload' ? st.baseline : $('#baseline').value;
@@ -444,13 +541,11 @@ function syncEnabled() {
   $('#effort').disabled = !claude || !sent;
   $('#effortNote').textContent = !claude ? '(Claude only)' : !sent ? `(${name} has no effort setting)` : sent !== $('#effort').value ? `(${name} uses ${sent})` : '';
   $('#scoringPrompt').disabled = !isLive;
-  // offline scoring with the LLM judge still needs a Claude key for the judge
-  const judgeOnly = !isLive && $('#judge').checked;
-  ['#apiKey', '#rememberKey', '#testKey'].forEach((sel) => { $(sel).disabled = !isLive && !judgeOnly; });
+  ['#apiKey', '#rememberKey', '#testKey'].forEach((sel) => { $(sel).disabled = !isLive; });
   $('#loadModels').disabled = !isLive;
-  $('#keyLabel').textContent = isLive ? `${pname()} API key${PROVIDERS[$('#engine').value].keyOptional ? ' (optional)' : ''}` : judgeOnly ? 'Claude API key (for the LLM judge)' : 'API key (not needed offline)';
+  $('#keyLabel').textContent = isLive ? `${pname()} API key${PROVIDERS[$('#engine').value].keyOptional ? ' (optional)' : ''}` : 'API key (not needed offline)';
   $('#sampleN').disabled = $('#sampleMode').value === 'all';
-  $('#judgeModel').disabled = !$('#judge').checked;
+  $('#judgeBox').hidden = !$('#judge').checked;
   // the scorer is calibrated so a bad experience scores below 70 (the Good band starts there)
   const th = Number($('#threshold').value) || 70;
   const warn = $('#thresholdWarn');
@@ -470,7 +565,8 @@ $('#stepEngine').addEventListener('change', async (e) => {
     syncEngineFields();
     $('#baseUrl').value = prof?.baseUrl || ''; $('#authHeader').value = prof?.authHeader || ''; $('#authPrefix').value = prof?.authPrefix || '';
     if (live(engine)) modelBox.set(prof?.model || PROVIDERS[engine].models[0] || '');
-    $('#judgeModel').value = '';
+    if ($('#judgeEngine').value === 'same') judgeModelBox.set('');
+    syncJudgeFields();
     readStrategyForm();
     initKey();
   }
@@ -481,8 +577,19 @@ $('#stepEngine').addEventListener('change', async (e) => {
 });
 $('#stepStrategy').addEventListener('change', (e) => {
   if (e.target.id === 'baseline' && e.target.value === '__upload') { $('#baselineFile').click(); return; }
+  const id = e.target.id;
+  if (id === 'judgeEngine') {
+    S.judgeAuto = false;
+    // a new judge provider: its own model list, endpoint and saved key
+    $('#judgeBaseUrl').value = ''; $('#judgeAuthHeader').value = ''; $('#judgeAuthPrefix').value = '';
+    S.strategy.judgeBaseUrl = ''; S.strategy.judgeAuthHeader = ''; S.strategy.judgeAuthPrefix = '';
+    judgeModelBox.set('');
+    initJudgeKey(); syncJudgeFields();
+  }
+  if (id === 'judge') syncJudgeFields();
+  if (id === 'judgeKey' || id === 'rememberJudgeKey' || (['judgeBaseUrl', 'judgeAuthHeader', 'judgeAuthPrefix'].includes(id) && $('#rememberJudgeKey').checked)) persistJudgeKey();
+  if (id === 'judgeKey' || id === 'rememberJudgeKey') { updatePlan(); return; }
   readStrategyForm(); syncEnabled();
-  if (e.target.id === 'judge' && !live()) initKey();
   updatePlan();
 });
 $('#stepStrategy').addEventListener('input', (e) => { if (['trials', 'sampleN', 'budget'].includes(e.target.id)) { readStrategyForm(); updatePlan(); } if (e.target.id === 'threshold') syncEnabled(); });
@@ -658,20 +765,23 @@ async function updatePlan() {
   const custom = activeCustom();
   const tokens = claude && rows.length ? await probeTokens(rows) : 3000;
   if (seq !== planSeq) return;
-  const est = estimateRun({ engine: st.engine, model: st.model, effort: st.effort, judgeModel: st.judgeModel || st.model, orders: rows.length, trials: st.trials, perturbCount: st.perturb.length, judge: st.judge, inputTokens: tokens, customKpis: custom.length });
+  const jc = st.judge ? judgeConnection() : null;
+  const est = estimateRun({ engine: st.engine, model: st.model, effort: st.effort, judgeModel: jc?.model || st.model, orders: rows.length, trials: st.trials, perturbCount: st.perturb.length, judge: st.judge, inputTokens: tokens, customKpis: custom.length });
   const budget = Number(st.budget) > 0 ? Number(st.budget) : null;
   const mins = est.paidCalls ? Math.ceil((est.paidCalls * (claude ? (st.engine === 'anthropic' ? SECS_PER_CALL[st.effort] : 0) || 25 : 12)) / Math.max(1, st.concurrency) / 60) : null;
   const warn = [];
   if (!S.dataset) warn.push('Upload order histories in step 1.');
-  if (est.paidCalls && !$('#apiKey').value.trim() && !PROVIDERS[st.engine]?.keyOptional) warn.push(`Add your ${pname(st.engine)} API key in step 2.`);
+  if (claude && !$('#apiKey').value.trim() && !PROVIDERS[st.engine]?.keyOptional) warn.push(`Add your ${pname(st.engine)} API key in step 2.`);
   if (claude && PROVIDERS[st.engine]?.needsBaseUrl && !st.baseUrl) warn.push(`${pname(st.engine)} needs an endpoint URL in step 2.`);
   if (claude && !st.model && st.engine !== 'azure') warn.push('Choose a model in step 2.');
+  if (jc) { const jp = judgeProblem(); if (jp) warn.push(jp); }
+  if (jc && jc.model && !PRICING[jc.model]) warn.push(`No list price is known for the judge model ${jc.model}, so its cost is not in the estimate. Check the price with ${pname(jc.provider)}.`);
   if (custom.length && !st.judge) warn.push('Custom KPIs are scored by the LLM judge: turn the judge on in step 3, or they will show as not measured.');
   if (claude && !PRICING[st.model]) warn.push(`No list price is known for ${st.model || 'this model'}, so the cost estimate shows $0 and a budget cap cannot stop the run. Check the price with ${pname(st.engine)}.`);
   $('#plan').innerHTML = `
     <div class="tile"><b>${rows.length.toLocaleString()}</b><span>orders (${esc(sampleSpec())})</span></div>
     <div class="tile"><b>${est.scoringCalls.toLocaleString()}</b><span>${claude ? `${esc(pname(st.engine))} scoring calls` : 'offline scores'} (${st.trials} run${st.trials > 1 ? 's' : ''} + ${st.perturb.length} edit${st.perturb.length === 1 ? '' : 's'} per order)</span></div>
-    ${st.judge ? `<div class="tile"><b>${est.judgeCalls.toLocaleString()}</b><span>judge calls${custom.length ? ` · ${custom.length} custom KPI${custom.length > 1 ? 's' : ''}` : ''}</span></div>` : ''}
+    ${st.judge ? `<div class="tile"><b>${est.judgeCalls.toLocaleString()}</b><span>judge calls to ${esc(pname(jc.provider))}${jc.model ? ` ${esc(jc.model)}` : ''}${custom.length ? ` · ${custom.length} custom KPI${custom.length > 1 ? 's' : ''}` : ''}</span></div>` : ''}
     ${claude ? `<div class="tile"><b>~${est.inputTokensPerCall.toLocaleString()}</b><span>input tokens per call (measured) · ~${est.outputTokensPerCall.toLocaleString()} output (assumed)</span></div>` : ''}
     <div class="tile money"><b>${est.paidCalls ? `~${money(est.totalUsd)}` : '$0'}</b><span>${est.paidCalls ? `estimate at list prices${budget ? ` · capped at ${money(budget)}` : ''}` : 'free: no API calls'}</span></div>
     ${mins ? `<div class="tile"><b>~${mins} min</b><span>rough duration at ${st.concurrency} parallel</span></div>` : ''}
@@ -679,7 +789,9 @@ async function updatePlan() {
   const paid = est.paidCalls > 0;
   $('#confirmWrap').hidden = !paid;
   if (paid) {
-    const text = `I understand this run makes ${est.paidCalls.toLocaleString()} ${pname(st.engine)} API calls on my key and costs ${PRICING[st.model] ? `about ${money(est.totalUsd)} at list prices` : 'an amount this page cannot estimate (no list price known)'}${budget ? ` (stops at ${money(budget)})` : ''}.`;
+    const who = [claude ? `${est.scoringCalls.toLocaleString()} ${pname(st.engine)}` : '', jc ? `${est.judgeCalls.toLocaleString()} ${pname(jc.provider)} (judge)` : ''].filter(Boolean).join(' + ');
+    const priced = (!claude || PRICING[st.model]) && (!jc || PRICING[jc.model]);
+    const text = `I understand this run makes ${who} API calls on my key${claude && jc && $('#judgeEngine').value !== 'same' ? 's' : ''} and costs ${priced ? `about ${money(est.totalUsd)} at list prices` : `${est.totalUsd ? `at least ${money(est.totalUsd)}, plus ` : ''}an amount this page cannot estimate (no list price known)`}${budget ? ` (stops at ${money(budget)})` : ''}.`;
     if ($('#confirmText').textContent !== text) { $('#confirmText').textContent = text; $('#confirmPaid').checked = false; }
   }
   S.plan = { rows, est, paid };
@@ -703,16 +815,17 @@ async function startRun({ resume = false } = {}) {
   const { rows, paid } = S.plan;
   $('#runError').textContent = '';
   const key = $('#apiKey').value.trim();
-  if (paid && !key && !PROVIDERS[st.engine]?.keyOptional) { $('#runError').textContent = `Add your ${pname(st.engine)} API key in step 2.`; return; }
-  if (paid && PROVIDERS[st.engine]?.needsBaseUrl && !st.baseUrl) { $('#runError').textContent = `${pname(st.engine)} needs an endpoint URL in step 2.`; return; }
+  if (live(st.engine) && !key && !PROVIDERS[st.engine]?.keyOptional) { $('#runError').textContent = `Add your ${pname(st.engine)} API key in step 2.`; return; }
+  const jProblem = judgeProblem();
+  if (jProblem) { $('#runError').textContent = jProblem; return; }
+  if (live(st.engine) && PROVIDERS[st.engine]?.needsBaseUrl && !st.baseUrl) { $('#runError').textContent = `${pname(st.engine)} needs an endpoint URL in step 2.`; return; }
   if (paid && !$('#confirmPaid').checked) { $('#runError').textContent = 'Tick the cost confirmation above to start a paid run.'; return; }
   await resolveMemory();
   let engine;
   try {
     engine = makeEngine({ engine: st.engine, model: st.model, effort: st.effort, apiKey: key, baseUrl: st.baseUrl, authHeader: st.authHeader, authPrefix: st.authPrefix, memory: S.memory, systemPrompt: live(st.engine) ? st.scoringPrompt || undefined : undefined, maxTokens: 16000 });
   } catch (e) { $('#runError').textContent = e.message; return; }
-  const judgeEngine = live(st.engine) ? st.engine : 'anthropic';
-  const judge = st.judge ? { settings: { provider: judgeEngine, apiKey: key, model: st.judgeModel || (live(st.engine) ? st.model : 'claude-opus-5-5'), baseUrl: live(st.engine) ? st.baseUrl : '', authHeader: st.authHeader, authPrefix: st.authPrefix, effort: 'medium', maxTokens: 8000 }, systemPrompt: st.judgePrompt || undefined, customKpis: activeCustom() } : null;
+  const judge = st.judge ? { settings: judgeConnection(), systemPrompt: st.judgePrompt || undefined, customKpis: activeCustom() } : null;
   const name = st.runName || `${st.engine === 'offline' ? 'offline' : st.model}-${new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '')}`;
 
   S.running = true; S.cancel = false;

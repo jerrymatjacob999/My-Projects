@@ -89,3 +89,6 @@ table.labels input.num { width: 72px; }
 #goldenTools .golden-tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 #goldenTools .golden-tools label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; }
 #goldenTools .golden-tools input[type=number] { width: 72px; display: inline-block; margin: 0; }
+
+.judge-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 4px; margin: 4px 0 12px; background: var(--surface-2, #fafafa); }
+#judgeModelPick[hidden], #judgeModel[hidden] { display: none; }

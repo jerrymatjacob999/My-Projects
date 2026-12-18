@@ -279,7 +279,7 @@ node eval/report.mjs --run eval/runs/offline-mock-memory.json --baseline eval/ru
   browser. Upload the order histories, enter your Claude key, set the test strategy (runs per order,
   sample, robustness edits, judge, budget, baseline) and the KPI definitions, including custom KPIs
   written as prompts. Then run it and read or download the report.
-* The `--engine anthropic` option scores with Claude (`--engine openai|gemini|azure|mistral|groq|openrouter|ollama|custom` uses another provider with your own key). It has a cost estimate (`--estimate`), a budget cap, checkpoint/resume and an optional LLM judge.
+* The `--engine anthropic` option scores with Claude (`--engine openai|gemini|azure|mistral|groq|openrouter|ollama|custom` uses another provider with your own key). It has a cost estimate (`--estimate`), a budget cap, checkpoint/resume and an optional LLM judge that can run on any provider and model (`--judge <provider> --judge-model <id>`; on the Evaluation page, step 3 **Judge provider**).
 * The reference report is in [`eval/reports/offline-mock-memory/`](eval/reports/offline-mock-memory/report.html). On GitHub Pages it is at `…/eval/reports/offline-mock-memory/report.html`.
 * See [`eval/README.md`](eval/README.md) for the KPIs, configuration and guarantees.
 

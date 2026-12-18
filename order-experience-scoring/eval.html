@@ -71,7 +71,7 @@
       </div>
       <div class="grid3">
         <label class="span2"><span id="keyLabel">API key</span>
-          <input id="apiKey" type="password" autocomplete="off" placeholder="Also used by the LLM judge" />
+          <input id="apiKey" type="password" autocomplete="off" placeholder="Stored only in this browser if you tick Remember" />
         </label>
         <div class="keyactions">
           <label class="check"><input type="checkbox" id="rememberKey" /> Remember in this browser</label>
@@ -113,10 +113,40 @@
         <label class="check"><input type="checkbox" name="perturb" value="reid" /> Renumber order and tickets</label>
       </fieldset>
       <div class="grid4">
-        <label class="check tall"><input type="checkbox" id="judge" /> LLM judge (RAGAS-style)<span class="muted">Root cause, unsupported claims, severity and your custom KPIs; one call per order, on the same provider and key as scoring.</span></label>
-        <label>Judge model <input id="judgeModel" list="models" autocomplete="off" placeholder="Same as the scoring model" /></label>
+        <label class="check tall span2"><input type="checkbox" id="judge" /> LLM judge (RAGAS-style)<span class="muted">Root cause, unsupported claims, severity and your custom KPIs; one call per order. The judge can be any provider and model, not only the one that scores.</span></label>
         <label>Parallel calls <input id="concurrency" type="number" min="1" max="16" step="1" /></label>
         <label>Budget cap (USD) <input id="budget" type="number" min="0" step="any" placeholder="no cap" /></label>
+      </div>
+      <div id="judgeBox" class="judge-box" hidden>
+        <div class="grid3">
+          <label>Judge provider
+            <select id="judgeEngine"></select>
+          </label>
+          <label>Judge model
+            <select id="judgeModelPick"></select>
+            <input id="judgeModel" autocomplete="off" aria-label="Judge model id" />
+          </label>
+          <div class="keyactions">
+            <button class="btn ghost small" id="testJudge" type="button">Test judge</button>
+            <button class="btn ghost small" id="loadJudgeModels" type="button">Load models</button>
+          </div>
+        </div>
+        <div class="grid3" id="judgeKeyRow">
+          <label class="span2"><span id="judgeKeyLabel">Judge API key</span>
+            <input id="judgeKey" type="password" autocomplete="off" placeholder="Stored only in this browser if you tick Remember" />
+          </label>
+          <div class="keyactions"><label class="check"><input type="checkbox" id="rememberJudgeKey" /> Remember in this browser</label></div>
+        </div>
+        <div class="grid3" id="judgeEndpointRow">
+          <label class="span2">Judge endpoint URL <span class="muted" id="judgeBaseOpt"></span>
+            <input id="judgeBaseUrl" autocomplete="off" />
+          </label>
+          <div class="authpair">
+            <label>Auth header <input id="judgeAuthHeader" autocomplete="off" placeholder="Authorization" /></label>
+            <label>Prefix <input id="judgeAuthPrefix" autocomplete="off" placeholder="Bearer" /></label>
+          </div>
+        </div>
+        <p id="judgeStatus" class="muted"></p>
       </div>
       <div class="grid3">
         <label>Compare with an earlier run (drift)
