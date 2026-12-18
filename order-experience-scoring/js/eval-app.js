@@ -117,9 +117,9 @@ async function loadZip(file) {
 function goldenDataset(doc, fileName, orderFiles = new Map()) {
   const g = parseGolden(doc, { files: orderFiles, threshold: S.strategy?.expectations?.decisionThreshold ?? 70, fileName });
   if (!g.rows.length) throw new Error(`${fileName}: no usable cases. ${g.errors.slice(0, 3).join(' ')}${g.errors.length > 3 ? ` (and ${g.errors.length - 3} more)` : ''}${g.formatHelp ? ` ${g.formatHelp}` : ''}`);
-  const notes = [...g.notes];
+  const notes = g.notes.filter((n) => !g.warnings.includes(n));
   if (g.errors.length) notes.push(`${g.errors.length} case(s) were skipped: ${g.errors.slice(0, 4).join(' ')}${g.errors.length > 4 ? ' …' : ''}${g.formatHelp ? ` ${g.formatHelp}` : ''}`);
-  return { name: g.name, rows: g.rows, load: async (r) => g.orders.get(r.file), hasIndex: true, golden: { name: g.name, description: g.description, tolerance: g.tolerance, file: fileName }, notes };
+  return { name: g.name, rows: g.rows, load: async (r) => g.orders.get(r.file), hasIndex: true, golden: { name: g.name, description: g.description, tolerance: g.tolerance, file: fileName, outdatedConversions: g.outdatedConversions }, notes, warnings: g.warnings };
 }
 const looksGolden = (doc) => (Array.isArray(doc?.cases) || (Array.isArray(doc) && doc.length && doc.every((c) => c && typeof c === 'object' && ('expectedScore' in c || 'expected' in c))));
 
@@ -218,6 +218,7 @@ function renderDataset({ summaryOnly = false } = {}) {
     <div class="tile"><b>${scen}</b><span>scenarios</span></div>
     <div class="tile"><b>${d.rows.filter((r) => Number.isFinite(r.expectedScore)).length}</b><span>with an agreed score</span></div></div>
     ${d.golden ? `<div class="notice info"><b>Golden set: ${esc(d.golden.name)}.</b> ${d.golden.description ? `${esc(d.golden.description)} ` : ''}Each order is scored and checked against its agreed score (default tolerance ±${d.golden.tolerance} points). The agreed scores are never shown to the scorer.</div>` : ''}
+    ${(d.warnings || []).map((n) => `<div class="notice bad"><b>Check this file first.</b> ${esc(n)}</div>`).join('')}
     ${d.notes.map((n) => `<div class="notice">${esc(n)}</div>`).join('')}
     ${d.hasIndex ? `<div class="notice info">${d.golden ? 'Labels and agreed scores come from the golden set only.' : 'Labels come from the index only.'} Before scoring, the harness removes <code>orderSummary</code> (the narrative of what went wrong) from each order, and the scorer never sees file names. Only the optional LLM judge reads the narrative.</div>` : ''}`;
   if (summaryOnly) return;
@@ -876,7 +877,7 @@ async function startRun({ resume = false } = {}) {
       yieldEvery: st.engine === 'offline' ? 40 : 1,
       previous: resume ? S.lastRun : undefined,
       shouldStop: () => S.cancel,
-      meta: { name: resume ? S.lastRun.meta.name : name, dataset: S.dataset.name, datasetOrders: S.dataset.rows.length, sample: sampleSpec(), memory: S.memoryLabel, model: st.engine === 'offline' ? 'heuristic-v1' : st.model, effort: st.engine === 'offline' ? null : st.effort, scoringPrompt: st.scoringPrompt ? 'custom' : 'default', ...(S.dataset.rows.some((r) => Number.isFinite(r.expectedScore)) ? { golden: { name: S.dataset.golden?.name || S.dataset.name, tolerance: goldenTolerance() } } : {}), estimateUsd: Math.round(S.plan.est.totalUsd * 100) / 100 },
+      meta: { name: resume ? S.lastRun.meta.name : name, dataset: S.dataset.name, datasetOrders: S.dataset.rows.length, sample: sampleSpec(), memory: S.memoryLabel, model: st.engine === 'offline' ? 'heuristic-v1' : st.model, effort: st.engine === 'offline' ? null : st.effort, scoringPrompt: st.scoringPrompt ? 'custom' : 'default', ...(S.dataset.rows.some((r) => Number.isFinite(r.expectedScore)) ? { golden: { name: S.dataset.golden?.name || S.dataset.name, tolerance: goldenTolerance(), ...(S.dataset.golden?.outdatedConversions ? { outdatedConversions: S.dataset.golden.outdatedConversions } : {}) } } : {}), estimateUsd: Math.round(S.plan.est.totalUsd * 100) / 100 },
       onProgress: ({ done, total, spent }) => {
         const pct = Math.round((done / total) * 100);
         $('#bar').style.width = `${pct}%`;

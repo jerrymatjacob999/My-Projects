@@ -58,6 +58,14 @@ golden set with such orders shows **Convert to versioned histories and load**; t
 golden set** to keep the converted file. A golden set keeps its cases, agreed scores and notes; only
 the orders change.
 
+Each converted order records the converter version in `conversion.converterVersion`. When the app
+improves the converter, a file converted earlier misses what the scorer now reads: the first version
+kept payments, tickets and notifications only as text notes, so those orders score too high. Loading
+such a file shows a red **Check this file first** warning, and the report's golden-set finding says
+the results are not reliable. Load the original change-log file again instead: the app converts it
+with the current rules. Keep the change-log file as the master copy and treat a downloaded converted
+file as a snapshot.
+
 The conversion is mechanical and the same for every order. It never reads a scenario, label, agreed
 score or case note. Earlier values are rebuilt from each change's `oldValue`.
 

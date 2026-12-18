@@ -15,12 +15,26 @@
 //     dropped or not delivered, ancillary bought, change fee charged, refund (and a refund still
 //     unpaid after its committed date when the order was retrieved), compensation, coupons flown,
 //     an outstanding balance, customer contacts.
-//   * Everything else (payments, tickets, partner messages, boarding, exceptions, transactions,
-//     document checks, fare and seat changes, …) is kept as readable order notes, so a model sees
-//     it, but no scoring rule reacts to it.
+//   * Payments, tickets, partner messages, boarding, servicing cases, notifications, exceptions,
+//     transactions, document checks, connections and fare conditions become the records the
+//     scorer reads (paymentFunctions, tickets, boardingStatuses, …).
+//   * Anything else is kept as a readable order note, so a model sees it, but no rule reacts to it.
 //   * The order as it stood when it was retrieved is added as a last note-only version.
+//
+// Every converted history carries conversion.converterVersion. A history converted by an earlier
+// version lacks records the scorer now reads (version 1 kept payments and tickets only as notes),
+// so the golden-set loaders warn about it: convert the original change log again instead.
 
 import { orderFormatProblem } from '../../js/util.js';
+
+/** Raise this whenever the converter starts emitting something new that the scorer reads. */
+export const CONVERTER_VERSION = 2;
+
+/** True when a history was converted from a change log by an earlier version of this converter. */
+export function isOutdatedConversion(h) {
+  const c = h && typeof h === 'object' ? h.conversion : null;
+  return !!c && c.from === 'flat change log' && !(Number(c.converterVersion) >= CONVERTER_VERSION);
+}
 
 /** True when an order is a flat change log (and not already a versioned history). */
 export function isChangeLog(o) {
@@ -578,7 +592,7 @@ export function convertChangeLog(src) {
   const history = {
     orderId: o.orderId,
     changeGroup: [{ changeOperationGroup: versions }],
-    conversion: { from: 'flat change log', changeGroups: groups.length, versions: versions.length, note: 'Converted mechanically; changes the scorer has no rule for are kept as order notes.' },
+    conversion: { from: 'flat change log', converterVersion: CONVERTER_VERSION, changeGroups: groups.length, versions: versions.length, note: 'Converted mechanically; changes the scorer has no rule for are kept as order notes.' },
   };
   const problem = orderFormatProblem(history);
   if (problem) throw new Error(`conversion produced an unreadable history: ${problem}`);
