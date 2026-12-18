@@ -62,7 +62,23 @@ function loadStrategy() {
   if (!saved) return d;
   const exp = { ...d.expectations, ...(saved.expectations || {}) };
   exp.thresholds = { ...d.expectations.thresholds, ...(saved.expectations?.thresholds || {}) };
+  exp.scenarios = mergeScenarios(d.expectations.scenarios || {}, saved.expectations?.scenarios);
   return { ...d, ...saved, expectations: exp };
+}
+/**
+ * A saved strategy keeps the scenarios the team edited, but must not freeze the app's defaults: a
+ * saved scenario that is only an older copy of the default (same tier, no signal the default lacks)
+ * follows the current default, so new detection rules reach the report.
+ */
+function mergeScenarios(defaults, saved) {
+  if (!saved) return JSON.parse(JSON.stringify(defaults));
+  const out = { ...saved };
+  for (const [id, def] of Object.entries(defaults)) {
+    const s = saved[id];
+    const olderCopy = s && s.tier === def.tier && (s.signals || []).every((x) => (def.signals || []).includes(x)) && (s.pairedControl ?? null) === (def.pairedControl ?? null);
+    if (!s || olderCopy) out[id] = JSON.parse(JSON.stringify(def));
+  }
+  return out;
 }
 function saveStrategy() { localStorage.setItem(STRAT_KEY, JSON.stringify(S.strategy)); }
 
