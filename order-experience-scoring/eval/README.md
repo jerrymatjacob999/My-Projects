@@ -48,6 +48,31 @@ is KPI 1, **Golden-set agreement**.
   A flat change log (`changeGroup[]` of `{ changeGroupId, changes[] }`) gives the scorer no events to
   read, so it is refused when the set is loaded, rather than scored at the 80 baseline. An order
   that reaches a run in the wrong shape is recorded as not scored, with no model or judge call.
+  Convert such orders first (see below).
+
+### Orders kept as a flat change log
+
+`node eval/convert.mjs <golden-set.json | order.json | folder> [--out <file or folder>]` (or
+`npm run eval:convert -- …`) converts them to versioned histories. On the Evaluation page, loading a
+golden set with such orders shows **Convert to versioned histories and load**; then use **Download as
+golden set** to keep the converted file. A golden set keeps its cases, agreed scores and notes; only
+the orders change.
+
+The conversion is mechanical and the same for every order. It never reads a scenario, label, agreed
+score or case note. Earlier values are rebuilt from each change's `oldValue`.
+
+* **Mapped to fields the scorer reads:**
+  * flights cancelled by the carrier, schedule changes and delays
+  * rebooking onto a replacement flight
+  * booked services that were cancelled, dropped or not delivered
+  * ancillaries bought and change fees charged
+  * refunds, including a refund still unpaid after its committed date when the order was retrieved
+  * compensation, coupons flown, an outstanding balance, and customer contacts from servicing cases
+* **Kept as order notes:** everything else, including payments, tickets, partner messages, boarding,
+  exceptions, transactions, document checks, and fare or seat changes. A model can read them, but no
+  scoring rule reacts to them yet.
+* **Snapshot at retrieval:** the order as it stood when it was retrieved is added as a last,
+  note-only version.
 * `tolerance` is how far the score may be from the agreed score and still pass. It defaults to the
   set's `tolerance`, or 5 points.
 * `label` is optional. Without it, an agreed score below 70 counts as a bad experience (FAILURE), so

@@ -71,7 +71,7 @@ export function openGolden(file, { orders, threshold = 70, tolerance } = {}) {
     }
   }
   const g = parseGolden(doc, { files, threshold, tolerance, fileName: path.basename(abs) });
-  if (g.errors.length) throw new Error(`The golden set has problems:\n  ${g.errors.join('\n  ')}${g.formatHelp ? `\n${g.formatHelp}` : ''}`);
+  if (g.errors.length) throw new Error(`The golden set has problems:\n  ${g.errors.join('\n  ')}${g.formatHelp ? `\n${g.formatHelp}` : ''}${g.errors.some((e) => /flat change log/.test(e)) ? `\nConvert them first: node eval/convert.mjs ${file}` : ''}`);
   if (!g.rows.length) throw new Error('The golden set has no cases.');
   return { source: abs, index: g.rows, load: async (row) => g.orders.get(row.file), golden: { name: g.name, description: g.description, tolerance: g.tolerance }, notes: g.notes };
 }

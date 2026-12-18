@@ -9,6 +9,7 @@ import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
 import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { parseGolden, buildGolden, goldenTemplate, DEFAULT_TOLERANCE } from '../eval/lib/golden.mjs';
+import { isChangeLog, convertChangeLog, convertGoldenSet } from '../eval/lib/changelog-convert.mjs';
 import { bandFor, orderFormatProblem } from './util.js';
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic } from './heuristic.js';
@@ -114,6 +115,20 @@ async function loadGoldenFiles(files) {
   const gold = parsed.find((p) => looksGolden(p.doc));
   if (!gold) throw new Error('None of these files is a golden set: it needs a "cases" list, each case with an "expectedScore" and the "order". Download the template to see the format.');
   const orderFiles = new Map(parsed.filter((p) => p !== gold).map((p) => [p.f.name, p.doc]));
+  // orders kept as a flat change log cannot be scored; offer to convert them to versioned histories
+  const cases = Array.isArray(gold.doc) ? gold.doc : gold.doc.cases;
+  const flat = cases.filter((c) => isChangeLog(c?.order || c?.history)).length + [...orderFiles.values()].filter(isChangeLog).length;
+  if (flat) {
+    const e = new Error(`${flat} of the orders in ${gold.f.name} are flat change logs (changeGroup entries with changeGroupId and changes[]). The scorer reads versioned order histories, so these orders would give it no events and all score the 80 baseline.`);
+    e.convert = () => {
+      const r = convertGoldenSet(gold.doc);
+      const files = new Map([...orderFiles].map(([k, v]) => [k, isChangeLog(v) ? convertChangeLog(v) : v]));
+      const ds = goldenDataset(r.doc, gold.f.name, files);
+      ds.notes.unshift(`${flat} order(s) were converted from a flat change log to versioned order histories${r.failed.length ? ` (${r.failed.length} could not be: ${r.failed.slice(0, 2).join(' ')})` : ''}. The conversion is mechanical: changes the scorer has rules for become the fields it reads; payments, tickets, partner messages, boarding and the like are kept as order notes. Use "Download as golden set" to keep or review the converted orders.`);
+      return ds;
+    };
+    throw e;
+  }
   return goldenDataset(gold.doc, gold.f.name, orderFiles);
 }
 
@@ -167,7 +182,8 @@ async function setDataset(promise) {
     updatePlan();
   } catch (e) {
     S.dataset = null;
-    $('#dataSummary').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    $('#dataSummary').innerHTML = `<p class="err">${esc(e.message)}</p>${e.convert ? '<p><button type="button" class="btn" id="convertChangeLog">Convert to versioned histories and load</button></p>' : ''}`;
+    if (e.convert) $('#convertChangeLog').addEventListener('click', () => setDataset(Promise.resolve().then(e.convert)));
     $('#labelTable').innerHTML = '';
     $('#goldenTools').innerHTML = '';
     updatePlan();
