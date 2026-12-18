@@ -26,9 +26,14 @@
   <main class="ev">
     <!-- 1 dataset -->
     <section class="card step" id="stepData">
-      <div class="step-head"><span class="num">1</span><div><h2>Order histories</h2><p class="muted">Upload the dataset zip as delivered, a folder, or JSON files. Add an index CSV for labels: <code>file</code>, <code>label</code> (FAILURE / CONTROL), <code>scenarioId</code>, and optionally <code>scenarioName</code>, <code>category</code> and <code>createdUtc</code>. Files stay in this browser.</p></div></div>
+      <div class="step-head"><span class="num">1</span><div><h2>Order histories and golden set</h2><p class="muted">Best: upload a <b>golden set</b>, a JSON file of orders for each scenario with the score the team agreed each should get. Every order is scored and checked against its agreed score. You can also upload the dataset zip, a folder, or JSON files with an index CSV (<code>file</code>, <code>label</code> FAILURE / CONTROL, <code>scenarioId</code>, and optionally <code>scenarioName</code>, <code>category</code>, <code>createdUtc</code>, <code>expectedScore</code>, <code>tolerance</code>). Files stay in this browser.</p></div></div>
       <div class="upload-row">
-        <label class="btn primary">Upload zip<input id="zipInput" type="file" accept=".zip,application/zip" hidden /></label>
+        <label class="btn primary">Upload golden set (JSON)<input id="goldenInput" type="file" accept=".json,application/json" multiple hidden /></label>
+        <button class="btn ghost" id="goldenSampleBtn" type="button">Try the sample golden set</button>
+        <button class="btn ghost" id="goldenTemplateBtn" type="button">Download golden-set template</button>
+      </div>
+      <div class="upload-row">
+        <label class="btn ghost">Upload zip<input id="zipInput" type="file" accept=".zip,application/zip" hidden /></label>
         <label class="btn ghost">Upload JSON + CSV files<input id="filesInput" type="file" accept=".json,.csv,application/json,text/csv" multiple hidden /></label>
         <label class="btn ghost">Upload a folder<input id="folderInput" type="file" webkitdirectory multiple hidden /></label>
         <button class="btn ghost" id="samplesBtn" type="button">Try the 5 sample orders</button>
@@ -36,6 +41,7 @@
       <div id="drop" class="ev-drop">…or drop a zip, JSON files and an index CSV here</div>
       <div id="dataSummary"></div>
       <div id="labelTable"></div>
+      <div id="goldenTools"></div>
     </section>
 
     <!-- 2 engine -->
@@ -113,7 +119,7 @@
         <label>Budget cap (USD) <input id="budget" type="number" min="0" step="any" placeholder="no cap" /></label>
       </div>
       <div class="grid3">
-        <label>Baseline for drift
+        <label>Compare with an earlier run (drift)
           <select id="baseline"><option value="">None</option></select>
           <input id="baselineFile" type="file" accept=".json" hidden />
         </label>

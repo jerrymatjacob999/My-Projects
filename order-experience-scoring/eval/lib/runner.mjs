@@ -20,6 +20,8 @@ export function orderMeta(row) {
   return {
     orderId: row.orderId, file: row.file, label: row.label || 'UNLABELED', scenarioId: row.scenarioId || '', scenarioName: row.scenarioName || '',
     category: row.category || '', createdUtc: row.createdUtc || '', versions: row.versions ?? null, route: row.route, cabin: row.cabin, passengers: row.passengers,
+    // golden data set: the score the business agreed this order should get (never shown to the scorer)
+    ...(Number.isFinite(row.expectedScore) ? { expectedScore: row.expectedScore, tolerance: row.tolerance ?? 5, expectedBand: row.expectedBand || null, goldenNotes: row.goldenNotes || '' } : {}),
   };
 }
 

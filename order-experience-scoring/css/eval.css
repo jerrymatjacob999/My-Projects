@@ -83,3 +83,9 @@ table.hist td.actions .link { margin-left: 10px; }
 .authpair label { min-width: 0; }
 
 #modelPick[hidden], #model[hidden] { display: none; }
+
+.upload-row + .upload-row { margin-top: 10px; }
+table.labels input.num { width: 72px; }
+#goldenTools .golden-tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+#goldenTools .golden-tools label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; }
+#goldenTools .golden-tools input[type=number] { width: 72px; display: inline-block; margin: 0; }

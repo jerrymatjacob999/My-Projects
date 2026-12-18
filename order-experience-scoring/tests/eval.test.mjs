@@ -1,5 +1,5 @@
 // Tests for the evaluation harness (eval/): dataset loading, sampling, perturbations, the runner,
-// the ten KPIs and the report. Uses the bundled samples as a small labelled dataset.
+// the KPIs and the report. Uses the bundled samples as a small labelled dataset.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -140,7 +140,7 @@ test('perturbations change names, dates and ids but not the offline score', asyn
   assert.ok(!renamed.includes('Ishaan') && !renamed.includes('Verma'));
 });
 
-test('offline run produces all ten KPIs and a report', async () => {
+test('offline run produces every KPI and a report', async () => {
   const ds = await openDataset(tmpDataset());
   const engine = makeEngine({ engine: 'offline' });
   const run = await runEval({ dataset: ds, rows: ds.index, engine, trials: 2, perturb: ['rename', 'shift'], meta: { name: 'test', memory: 'none' } });
@@ -168,9 +168,9 @@ test('offline run produces all ten KPIs and a report', async () => {
   assert.equal(d.metrics.meanDelta, -2);
 
   const html = renderHtml(r2);
-  assert.equal((html.match(/<section id="kpi-/g) || []).length, 10);
+  assert.equal((html.match(/<section id="kpi-/g) || []).length, KPI_DEFS.length);
   assert.ok(!/\bNaN\b|undefined/.test(html), 'no NaN or undefined leaks into the report');
-  assert.match(renderMarkdown(r2), /\| 3 \| Repeatability \(main\)/);
+  assert.match(renderMarkdown(r2), /\| 4 \| Repeatability \(main\)/);
 });
 
 test('Claude engine: independent trials, no narrative in the request, repeatability and cost measured', async () => {
@@ -302,7 +302,7 @@ test('custom KPIs, KPI overrides and unlabelled data in the report', async () =>
   assert.equal(K.accuracy.name, 'Fault accuracy');
   assert.equal(K.accuracy.question, 'Q?');
   assert.equal(K.accuracy.status, 'not_measured', 'no labels: accuracy is not measured, not failed');
-  assert.equal(K.ck1.n, 11); assert.equal(K.ck1.custom, true);
+  assert.equal(K.ck1.n, KPI_DEFS.length + 1); assert.equal(K.ck1.custom, true);
   assert.equal(K.ck1.metrics.meanScore, 0.9); assert.equal(K.ck1.status, 'pass');
   assert.equal(K.ck2.metrics.meanScore, 0.5); assert.equal(K.ck2.status, 'fail');
   const html = renderHtml(report);

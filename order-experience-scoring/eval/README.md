@@ -1,7 +1,8 @@
 # Evaluation harness
 
-Runs a labelled set of order histories through the order experience scorer, then reports on
-**10 KPIs**. The three main KPIs are **accuracy**, **score drift** and **repeatability**. Like RAGAS,
+Runs a golden data set or a labelled set of order histories through the order experience scorer,
+then reports on **11 KPIs**. The main KPIs are **golden-set agreement** (does each order get the
+score the team agreed?), **accuracy**, **score drift** and **repeatability**. Like RAGAS,
 each metric is a small, documented calculation with a pass/warn/fail threshold. There is also an
 optional LLM judge for the metrics that need judgement (root-cause recall, explanation
 faithfulness, severity). It has no dependencies and runs on Node 18+.
@@ -13,13 +14,78 @@ dataset (zip | folder)  ──►  run.mjs  ──►  runs/<name>.json  ──�
                                + optional LLM judge
 ```
 
+## Golden data set (the main check)
+
+A **golden set** is a JSON file of orders for each scenario, each with the score the team agreed it
+should get. The evaluation scores every order and checks the result against that agreed score. This
+is KPI 1, **Golden-set agreement**.
+
+```json
+{
+  "goldenSet": "Airline disruption golden set",
+  "description": "Agreed by the CX team, Dec 2026",
+  "tolerance": 5,
+  "cases": [
+    {
+      "caseId": "B1-01",
+      "scenarioId": "B1",
+      "scenarioName": "Flight cancelled, rebooked next day",
+      "expectedScore": 45,
+      "tolerance": 5,
+      "label": "FAILURE",
+      "notes": "Why the team agreed on this score",
+      "order": { "orderId": "…", "changeGroup": [ … ] }
+    }
+  ]
+}
+```
+
+* `expectedScore` (0–100) and `order` (the order history JSON) are required. Instead of embedding
+  `order`, a case can name a `"file"`: upload the order files together with the golden set, or keep
+  them next to it for the CLI (or pass `--orders <folder>`).
+* `tolerance` is how far the score may be from the agreed score and still pass. It defaults to the
+  set's `tolerance`, or 5 points.
+* `label` is optional. Without it, an agreed score below 70 counts as a bad experience (FAILURE), so
+  the accuracy KPI works too.
+* The agreed scores, case ids and notes are never shown to the scorer.
+* An index CSV can carry the same information in `expectedScore` and `tolerance` columns.
+
+**On the Evaluation page:** in step 1, click **Upload golden set (JSON)** (select the order files
+too if the cases name files), **Try the sample golden set**, or **Download golden-set template**.
+The table under the summary shows every order's label, scenario, agreed score and tolerance, and
+you can edit them there. **Download as golden set** saves the orders with their agreed scores as a
+golden-set file. That is how you build one from any uploaded orders. **Fill empty agreed scores from
+the last run** starts you from what the scorer gave, for the team to review and correct.
+
+**From the command line:**
+
+```bash
+node eval/run.mjs --golden eval/golden/sample-golden.json --memory none --trials 3
+node eval/report.mjs --run eval/runs/offline-<date>.json
+```
+
+The run prints how many orders were within tolerance and lists the misses. The report's
+**Golden-set agreement** section shows:
+
+* **Measures:** the share within tolerance, the average miss, the bias (whether scores run high or
+  low), the largest miss, and whether the rating band and good/bad verdict match.
+* **Chart:** each order's score against its agreed score ± tolerance.
+* **Tables:** every order and every scenario.
+
+The default targets are **90%** of orders within tolerance (warn below 90%, fail below 75%) and an
+average miss of **5 points** or less (warn up to 8). You can change them in step 4, KPI definitions.
+
+`eval/golden/sample-golden.json` is a sample built from the 5 bundled orders. **Its agreed scores
+are examples only:** replace them with the scores your team agrees. `eval/golden/template.json` is
+the empty template.
+
 ## Evaluation page (UI)
 
 `eval.html` is the same harness in the browser, with no install. Open it from the **Evaluation**
 link in the app's top bar (`npm start`, then http://localhost:8080/eval.html, or the GitHub Pages
 site). It works in five steps:
 
-1. **Order histories.** Upload the dataset zip as delivered, JSON files plus an index CSV, or a
+1. **Order histories and golden set.** Upload a golden set (see above), or upload the dataset zip as delivered, JSON files plus an index CSV, or a
    folder, or use the 5 bundled samples. Files are read in the browser and never uploaded. Labels
    come from the index CSV (`file`, `label`, `scenarioId`, and optionally `scenarioName`,
    `category`, `createdUtc`). Without an index you can label up to 100 orders in a table.
@@ -39,7 +105,7 @@ site). It works in five steps:
    * Parallel calls, a budget cap, the drift baseline (a saved run or an uploaded run JSON), the run
      name and the seed.
 4. **KPI definitions.**
-   * Turn any of the 10 KPIs off, rename it, reword the question it answers, and set its pass/warn
+   * Turn any of the 11 KPIs off, rename it, reword the question it answers, and set its pass/warn
      levels.
    * Add **custom KPIs defined by a prompt**. The LLM judge scores every order 0–1 against each
      prompt, and pass/warn apply to the mean. "Add example KPIs" adds three to start from.
@@ -121,20 +187,21 @@ The **Findings** follow in plain language, problems first. Each finding says wha
 to do, and keeps the statistics under "Technical detail". The KPI sections below hold the full
 numbers and charts for analysts.
 
-## The 10 KPIs
+## The 11 KPIs
 
 | # | KPI | Main metric (pass / warn) | Also reported |
 |---|---|---|---|
-| 1 | **Accuracy** | Balanced accuracy of "score < 70 means failure" (≥ 85% / ≥ 70%); recall and specificity must also pass | Confusion matrix, precision, F1, the best threshold, per category, per trial |
-| 2 | **Score drift** | Mean \|Δ\| per order vs a baseline run (≤ 2 / ≤ 5 pts); band changes ≤ 5% / ≤ 10% | Mean Δ, p95, PSI, verdict flips, change in accuracy, by category, largest moves, within-run drift between trials, temporal drift by month created |
-| 3 | **Repeatability** | Mean SD of the same order across trials (≤ 1.5 / ≤ 3 pts); band flips ≤ 2% / ≤ 5% | % identical, verdict flips, repeatability coefficient, ICC, event-impact SD, least repeatable scenarios and orders |
-| 4 | **Scenario consistency** | Median SD within a scenario (≤ 4 / ≤ 8 pts) | Scenario map (range, IQR, mean against the expected band), modal band share, variance explained by scenario |
-| 5 | **Discrimination** | ROC AUC, failures below controls (≥ 0.9 / ≥ 0.75) | ROC curve, mean gap, Cohen's d, matched failure/control pairs |
-| 6 | **Severity alignment** | Share of scores inside the expected range for the scenario's tier (≥ 80% / ≥ 60%) | Too lenient / too harsh per tier, rank correlation, judge verdict |
-| 7 | **Root-cause detection** | Share of failure orders where the fault's signal event appears with a negative impact (≥ 80% / ≥ 60%) | Extractor coverage gaps, unexplained changes, judge root-cause recall |
-| 8 | **Grounding and faithfulness** | Cited evidence paths that resolve on the order (≥ 99% / ≥ 95%) | Dropped paths, rejected model events, skipped events, judge faithfulness |
-| 9 | **Robustness** | Mean \|Δ\| after edits that should not matter: names, dates, ids (≤ 1 / ≤ 3 pts) | Per edit, band flips, noise floor from repeatability |
-| 10 | **Operations** | Calls that failed after retries (≤ 1% / ≤ 5%) | Latency p50/p95, tokens, cost per call and per 1,000 orders, fallbacks |
+| 1 | **Golden-set agreement** | Share of golden orders scored within tolerance of the agreed score (≥ 90% / ≥ 75%); average miss ≤ 5 / ≤ 8 pts | Bias (too high or too low), largest miss, RMSE, rating-band and good/bad verdict agreement, every trial within tolerance, per order and per scenario |
+| 2 | **Accuracy** | Balanced accuracy of "score < 70 means failure" (≥ 85% / ≥ 70%); recall and specificity must also pass | Confusion matrix, precision, F1, the best threshold, per category, per trial |
+| 3 | **Score drift** | Mean \|Δ\| per order vs a baseline run (≤ 2 / ≤ 5 pts); band changes ≤ 5% / ≤ 10% | Mean Δ, p95, PSI, verdict flips, change in accuracy, by category, largest moves, within-run drift between trials, temporal drift by month created |
+| 4 | **Repeatability** | Mean SD of the same order across trials (≤ 1.5 / ≤ 3 pts); band flips ≤ 2% / ≤ 5% | % identical, verdict flips, repeatability coefficient, ICC, event-impact SD, least repeatable scenarios and orders |
+| 5 | **Scenario consistency** | Median SD within a scenario (≤ 4 / ≤ 8 pts) | Scenario map (range, IQR, mean against the expected band), modal band share, variance explained by scenario |
+| 6 | **Discrimination** | ROC AUC, failures below controls (≥ 0.9 / ≥ 0.75) | ROC curve, mean gap, Cohen's d, matched failure/control pairs |
+| 7 | **Severity alignment** | Share of scores inside the expected range for the scenario's tier (≥ 80% / ≥ 60%) | Too lenient / too harsh per tier, rank correlation, judge verdict |
+| 8 | **Root-cause detection** | Share of failure orders where the fault's signal event appears with a negative impact (≥ 80% / ≥ 60%) | Extractor coverage gaps, unexplained changes, judge root-cause recall |
+| 9 | **Grounding and faithfulness** | Cited evidence paths that resolve on the order (≥ 99% / ≥ 95%) | Dropped paths, rejected model events, skipped events, judge faithfulness |
+| 10 | **Robustness** | Mean \|Δ\| after edits that should not matter: names, dates, ids (≤ 1 / ≤ 3 pts) | Per edit, band flips, noise floor from repeatability |
+| 11 | **Operations** | Calls that failed after retries (≤ 1% / ≤ 5%) | Latency p50/p95, tokens, cost per call and per 1,000 orders, fallbacks |
 
 ## Configuration: `config/expectations.json`
 
@@ -178,7 +245,8 @@ prompts are used too. `--scoring-prompt <file>` replaces the Claude scoring syst
 * `lib/runner.mjs`: trials, perturbations, the judge, the budget cap and resume.
 * `lib/perturb.mjs`: the robustness edits.
 * `lib/judge.mjs`: the LLM judge.
-* `lib/kpis.mjs`: the 10 KPIs and the findings.
+* `lib/kpis.mjs`: the 11 KPIs and the findings.
+* `lib/golden.mjs`: reads, checks and builds golden sets.
 * `lib/report-html.mjs`: the HTML and Markdown reports.
 * `runs/`: run records (git-ignored, about 4.5 MB per 1,000 orders × 3 trials).
 * `reports/`: generated reports. `reports/offline-mock-memory/` is the committed reference run.

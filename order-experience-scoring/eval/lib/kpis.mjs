@@ -1,20 +1,21 @@
-// The ten KPIs. Pure functions over run records (no I/O), so they run in Node and in a browser.
+// The KPIs. Pure functions over run records (no I/O), so they run in Node and in a browser.
 
 import { mean, sd, median, quantile, round, aucLowerIsPositive, rocPoints, probLess, cohenD, psi, spearman, slope, histogram } from './stats.mjs';
 import { costUsd, PRICING } from './engines.mjs';
 import { bandFor } from '../../js/util.js';
 
 export const KPI_DEFS = [
-  { id: 'accuracy', n: 1, name: 'Accuracy', main: true, question: 'Does the score separate failed experiences from good ones at the decision threshold?' },
-  { id: 'drift', n: 2, name: 'Score drift', main: true, question: 'Did scores move against the baseline run, across trials, or over time?' },
-  { id: 'repeatability', n: 3, name: 'Repeatability', main: true, question: 'Does the same order get the same score when it is scored again?' },
-  { id: 'consistency', n: 4, name: 'Scenario consistency', question: 'Do orders of the same scenario get similar scores?' },
-  { id: 'discrimination', n: 5, name: 'Discrimination', question: 'Regardless of threshold, do failures rank below controls?' },
-  { id: 'severity', n: 6, name: 'Severity alignment', question: 'Does each score land in the range expected for its scenario severity?' },
-  { id: 'detection', n: 7, name: 'Root-cause detection', question: 'Did the scorer surface the event that caused the failure?' },
-  { id: 'grounding', n: 8, name: 'Grounding and faithfulness', question: 'Does every cited evidence path exist, and is the explanation supported?' },
-  { id: 'robustness', n: 9, name: 'Robustness', question: 'Is the score unchanged by edits that do not change the experience?' },
-  { id: 'operations', n: 10, name: 'Operational reliability and cost', question: 'Errors, latency, tokens and cost per order.' },
+  { id: 'golden', n: 1, name: 'Golden-set agreement', main: true, question: 'Does each order get the score the business agreed for it in the golden data set?' },
+  { id: 'accuracy', n: 2, name: 'Accuracy', main: true, question: 'Does the score separate failed experiences from good ones at the decision threshold?' },
+  { id: 'drift', n: 3, name: 'Score drift', main: true, question: 'Did scores move against the baseline run, across trials, or over time?' },
+  { id: 'repeatability', n: 4, name: 'Repeatability', main: true, question: 'Does the same order get the same score when it is scored again?' },
+  { id: 'consistency', n: 5, name: 'Scenario consistency', question: 'Do orders of the same scenario get similar scores?' },
+  { id: 'discrimination', n: 6, name: 'Discrimination', question: 'Regardless of threshold, do failures rank below controls?' },
+  { id: 'severity', n: 7, name: 'Severity alignment', question: 'Does each score land in the range expected for its scenario severity?' },
+  { id: 'detection', n: 8, name: 'Root-cause detection', question: 'Did the scorer surface the event that caused the failure?' },
+  { id: 'grounding', n: 9, name: 'Grounding and faithfulness', question: 'Does every cited evidence path exist, and is the explanation supported?' },
+  { id: 'robustness', n: 10, name: 'Robustness', question: 'Is the score unchanged by edits that do not change the experience?' },
+  { id: 'operations', n: 11, name: 'Operational reliability and cost', question: 'Errors, latency, tokens and cost per order.' },
 ];
 
 const BANDS = ['Excellent', 'Good', 'Fair', 'Poor'];
@@ -55,7 +56,62 @@ function signalHit(trial, sc) {
   return trial.events.some(([, type, impact]) => sc.signals.includes(type) && impact < 0);
 }
 
-// ------------------------------------------------------------------ KPI 1 accuracy
+// ------------------------------------------------------------------ KPI 1 golden-set agreement
+const HAS_GOLDEN = (o) => Number.isFinite(o.expectedScore);
+
+function kpiGolden(allRows, run, exp) {
+  const thr = exp.decisionThreshold ?? 70;
+  const goldenOrders = run.orders.filter(HAS_GOLDEN);
+  if (!goldenOrders.length) {
+    return { value: null, display: 'not measured', label: 'needs a golden data set (orders with an expected score)', metrics: {} };
+  }
+  const scored = new Map(allRows.map((r) => [r.o, r]));
+  const cases = goldenOrders.map((o) => {
+    const r = scored.get(o);
+    const tol = Number.isFinite(o.tolerance) ? o.tolerance : 5;
+    if (!r) return { caseId: o.orderId, scenarioId: o.scenarioId, scenarioName: o.scenarioName, expected: o.expectedScore, tolerance: tol, actual: null, scored: false, notes: o.goldenNotes || '' };
+    const actual = r1(r.score);
+    const error = r1(r.score - o.expectedScore);
+    const expectedBand = o.expectedBand || bandFor(Math.round(o.expectedScore));
+    return {
+      caseId: o.orderId, scenarioId: o.scenarioId, scenarioName: o.scenarioName, label: o.label, notes: o.goldenNotes || '',
+      expected: o.expectedScore, tolerance: tol, actual, error, absError: Math.abs(error),
+      within: Math.abs(r.score - o.expectedScore) <= tol + 1e-9,
+      trialsWithin: r.scores.filter((x) => Math.abs(x - o.expectedScore) <= tol + 1e-9).length, trials: r.scores.length,
+      min: Math.min(...r.scores), max: Math.max(...r.scores),
+      expectedBand, actualBand: r.band, bandMatch: expectedBand === r.band,
+      verdictMatch: (r.score < thr) === (o.expectedScore < thr),
+      scored: true,
+    };
+  });
+  const ok = cases.filter((c) => c.scored);
+  if (!ok.length) return { value: null, display: 'not measured', label: 'no golden order was scored (see operations)', metrics: { cases: cases.length, scored: 0 }, cases };
+  const within = ok.filter((c) => c.within).length;
+  const rate = within / ok.length;
+  const errs = ok.map((c) => c.error);
+  const byScenario = groupBy(ok, (c) => c.scenarioId || '(none)').map(([key, cs]) => ({
+    key, name: cs[0].scenarioName, n: cs.length,
+    expectedMean: r1(mean(cs.map((c) => c.expected))), actualMean: r1(mean(cs.map((c) => c.actual))),
+    bias: r1(mean(cs.map((c) => c.error))), meanAbsError: r1(mean(cs.map((c) => c.absError))),
+    withinRate: r3(cs.filter((c) => c.within).length / cs.length),
+  })).sort((a, b) => a.withinRate - b.withinRate || b.meanAbsError - a.meanAbsError);
+  return {
+    value: rate, display: pct(rate), label: `of golden orders within tolerance (${within} of ${ok.length})`,
+    metrics: {
+      cases: cases.length, scored: ok.length, notScored: cases.length - ok.length, within, withinToleranceRate: r3(rate),
+      meanAbsError: r1(mean(ok.map((c) => c.absError))), bias: r1(mean(errs)), maxAbsError: r1(Math.max(...ok.map((c) => c.absError))),
+      rmse: r1(Math.sqrt(mean(errs.map((e) => e * e)))),
+      bandAgreement: r3(ok.filter((c) => c.bandMatch).length / ok.length), verdictAgreement: r3(ok.filter((c) => c.verdictMatch).length / ok.length),
+      tooHigh: ok.filter((c) => !c.within && c.error > 0).length, tooLow: ok.filter((c) => !c.within && c.error < 0).length,
+      allTrialsWithin: r3(ok.filter((c) => c.trialsWithin === c.trials).length / ok.length),
+      defaultTolerance: median(ok.map((c) => c.tolerance)),
+    },
+    cases: [...cases].sort((a, b) => (b.absError ?? -1) - (a.absError ?? -1)),
+    byScenario,
+  };
+}
+
+// ------------------------------------------------------------------ KPI 2 accuracy
 const LABELLED = (r) => r.o.label === 'FAILURE' || r.o.label === 'CONTROL';
 
 function kpiAccuracy(allRows, exp) {
@@ -384,6 +440,7 @@ export function computeReport(run, { baseline = null, expectations = {} } = {}) 
   const rows = orderRows(run);
   const baseRows = baseline ? orderRows(baseline) : null;
   const k = {};
+  k.golden = kpiGolden(rows, run, expectations);
   k.accuracy = kpiAccuracy(rows, expectations);
   k.drift = kpiDrift(rows, baseRows, expectations);
   k.repeatability = kpiRepeatability(rows, expectations);
@@ -425,7 +482,7 @@ export function computeReport(run, { baseline = null, expectations = {} } = {}) 
   }).sort((a, b) => (a.label === b.label ? a.scenarioId.localeCompare(b.scenarioId, 'en', { numeric: true }) : a.label === 'FAILURE' ? -1 : 1));
 
   const report = {
-    meta: { ...run.meta, threshold: expectations.decisionThreshold ?? 70, labelled: rows.filter(LABELLED).length, orders: rows.length, failures: rows.filter((r) => r.o.label === 'FAILURE').length, controls: rows.filter((r) => r.o.label === 'CONTROL').length, scenarios: scenarios.length, baseline: baseline ? { engine: baseline.meta.engine, name: baseline.meta.name, memory: baseline.meta.memory } : null, generatedAt: new Date().toISOString() },
+    meta: { ...run.meta, threshold: expectations.decisionThreshold ?? 70, labelled: rows.filter(LABELLED).length, orders: rows.length, failures: rows.filter((r) => r.o.label === 'FAILURE').length, controls: rows.filter((r) => r.o.label === 'CONTROL').length, scenarios: scenarios.length, golden: k.golden.metrics?.cases ? { name: run.meta.golden?.name || 'golden set', cases: k.golden.metrics.cases } : null, baseline: baseline ? { engine: baseline.meta.engine, name: baseline.meta.name, memory: baseline.meta.memory } : null, generatedAt: new Date().toISOString() },
     kpis, scenarios,
     distribution: { failure: histogram(rows.filter((r) => r.o.label === 'FAILURE').map((r) => r.score), [0, 40, 50, 60, 65, 70, 75, 80, 85, 90, 101]), control: histogram(rows.filter((r) => r.o.label === 'CONTROL').map((r) => r.score), [0, 40, 50, 60, 65, 70, 75, 80, 85, 90, 101]) },
     bands: Object.fromEntries(BANDS.map((b) => [b, { failure: rows.filter((r) => r.o.label === 'FAILURE' && r.band === b).length, control: rows.filter((r) => r.o.label === 'CONTROL' && r.band === b).length }])),
@@ -458,7 +515,28 @@ export function findings(report, exp) {
   const thr = exp.decisionThreshold ?? 70;
   const offline = String(report.meta.engine).startsWith('offline');
 
-  // 1 accuracy
+  // 1 golden-set agreement
+  const gs = K.golden;
+  if (gs && gs.value != null) {
+    const m = gs.metrics;
+    const tol = m.defaultTolerance;
+    const misses = gs.cases.filter((c) => c.scored && !c.within);
+    const dir = m.tooHigh && !m.tooLow ? 'high' : m.tooLow && !m.tooHigh ? 'low' : 'both';
+    const split = dir === 'high' ? `${plural(m.tooHigh, 'order')} scored too high: the score is too generous on ${m.tooHigh === 1 ? 'it' : 'them'}.`
+      : dir === 'low' ? `${plural(m.tooLow, 'order')} scored too low: the score is too harsh on ${m.tooLow === 1 ? 'it' : 'them'}.`
+        : `${m.tooHigh} scored too high and ${m.tooLow} too low, so the misses go both ways.`;
+    const worstScen = gs.byScenario.filter((x) => x.withinRate < 1).slice(0, 3).map((x) => x.key);
+    F.push({
+      id: 'golden', kind: gs.status,
+      title: `${m.within.toLocaleString('en')} of ${plural(m.scored, 'golden order')} got the agreed score (within ±${tol} points)`,
+      text: `${misses.length ? `${split} The biggest misses: ${examples(misses, (c) => `${c.caseId}${c.scenarioId ? ` (${c.scenarioId})` : ''} agreed ${c.expected}, scored ${c.actual}`)}. ` : 'Every golden order scored within its tolerance. '}The average distance from the agreed score is ${m.meanAbsError} points, and ${Math.round(m.verdictAgreement * 100)}% of golden orders get the same good/bad verdict (below or above ${thr}) as agreed.${m.notScored ? ` ${plural(m.notScored, 'golden order')} could not be scored.` : ''}`,
+      action: gs.status === 'pass' ? 'The score matches the golden set. Re-run it after every change to the model, prompt or memory.'
+        : `Look at the order reports for ${worstScen.length ? `scenario${worstScen.length > 1 ? 's' : ''} ${worstScen.join(', ')}` : 'the cases listed'} to see which events moved the score. ${dir === 'high' ? 'Take more points off for the problems they share, or add a memory rule for them.' : dir === 'low' ? 'Take fewer points off, or give more back for good recovery, in the events they share, or add a memory rule.' : 'Fix each scenario on its own: they miss in different directions.'} If the team now agrees on a different score, update the golden set instead.`,
+      detail: `Within tolerance ${pct(m.withinToleranceRate)} (${m.within}/${m.scored}); mean absolute error ${m.meanAbsError} pts; bias ${m.bias > 0 ? '+' : ''}${m.bias} pts; RMSE ${m.rmse}; max error ${m.maxAbsError} pts; band agreement ${pct(m.bandAgreement)}; verdict agreement ${pct(m.verdictAgreement)}; every trial within tolerance for ${pct(m.allTrialsWithin)} of orders.`,
+    });
+  }
+
+  // 2 accuracy
   const a = K.accuracy?.metrics || {};
   if (K.accuracy && K.accuracy.value != null) {
     const bad = a.tp + a.fn, good = a.tn + a.fp;
@@ -653,7 +731,7 @@ export function findings(report, exp) {
 /** A short verdict for business readers: overall readiness, what works, what needs attention, next steps. */
 export function businessSummary(report) {
   const K = Object.fromEntries(report.kpis.map((k) => [k.id, k]));
-  const main = ['accuracy', 'discrimination'].map((id) => K[id]).filter((k) => k && k.value != null);
+  const main = ['golden', 'accuracy', 'discrimination'].map((id) => K[id]).filter((k) => k && k.value != null);
   const worst = main.some((k) => k.status === 'fail') ? 'fail' : main.some((k) => k.status === 'warn') ? 'warn' : main.length ? 'pass' : 'not_measured';
   const verdict = {
     fail: 'Not ready to rely on yet',
@@ -662,15 +740,17 @@ export function businessSummary(report) {
     not_measured: 'Readiness not measured',
   }[worst];
   const a = K.accuracy?.metrics;
-  const headline = a && K.accuracy.value != null
+  const gm = K.golden?.value != null ? K.golden.metrics : null;
+  const golden = gm ? `${gm.within.toLocaleString('en')} of ${gm.scored.toLocaleString('en')} orders in the golden set scored within ±${gm.defaultTolerance} points of the agreed score (on average ${gm.meanAbsError} points away). ` : '';
+  const headline = golden + (a && K.accuracy.value != null
     ? `Of ${(a.tp + a.fn).toLocaleString('en')} orders where something went wrong for the customer, the score flagged ${a.tp.toLocaleString('en')} (${inTen(a.recall)}). It also wrongly flagged ${a.fp.toLocaleString('en')} of ${(a.tn + a.fp).toLocaleString('en')} orders that went well (${inTen(1 - a.specificity)}).`
-    : 'These orders have no "went wrong" / "went well" labels, so the report cannot say how often the score is right. It still checks consistency, robustness and evidence. To measure accuracy, upload an index CSV with labels, or label the orders on the Evaluation page.';
+    : gm ? '' : 'These orders have no expected scores and no "went wrong" / "went well" labels, so the report cannot say how often the score is right. It still checks consistency, robustness and evidence. To measure it, upload a golden data set (orders with the score the team agreed), an index CSV with labels, or label the orders on the Evaluation page.');
   const F = report.findings || [];
   const working = F.filter((f) => f.kind === 'pass').map((f) => f.title);
   const attention = F.filter((f) => f.kind === 'fail' || f.kind === 'warn').map((f) => f.title);
   // Concrete fixes, most decision-relevant first. The accuracy/discrimination advice ("don't rely on
   // it yet") is already the verdict, and "missed" repeats "gaps".
-  const PRIORITY = ['drift', 'gaps', 'harsh', 'severity', 'weak', 'repeatability', 'consistency', 'robustness', 'grounding', 'operations', 'custom'];
+  const PRIORITY = ['golden', 'drift', 'gaps', 'harsh', 'severity', 'weak', 'repeatability', 'consistency', 'robustness', 'grounding', 'operations', 'custom'];
   const next = [...new Set(F.filter((f) => (f.kind === 'fail' || f.kind === 'warn') && PRIORITY.includes(f.id) && f.action && !/^No action/.test(f.action))
     .sort((x, y) => PRIORITY.indexOf(x.id) - PRIORITY.indexOf(y.id)).map((f) => f.action))];
   return { status: worst, verdict, headline, working, attention: attention.slice(0, 4), next: next.slice(0, 3) };
