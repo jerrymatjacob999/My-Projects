@@ -1,19 +1,62 @@
-// Frontier-model providers. Runs in the browser (GitHub Pages) or in Node 18+ (CLI).
+// Model providers. Runs in the browser (GitHub Pages) or in Node 18+ (CLI).
 //  - anthropic: Claude Messages API (default). Structured output via a strict tool, adaptive thinking,
-//               effort, and server-side refusal fallbacks
-//  - openai:    any OpenAI-compatible /chat/completions endpoint (e.g. gpt-oss-120b on
-//               Groq, OpenRouter, Together, or a self-hosted vLLM)
+//               effort, and server-side refusal fallbacks.
+//  - every other provider speaks the OpenAI-compatible /chat/completions protocol: OpenAI, Google
+//    Gemini, Azure OpenAI, Mistral, Groq, OpenRouter, a local Ollama, or any company AI gateway that
+//    exposes that protocol ("custom"). The user brings their own key; it goes straight from the
+//    browser (or the CLI) to the endpoint they chose.
 
+/**
+ * Provider presets. api: which wire protocol. env: the CLI environment variable for the key.
+ * auth: how the key is sent (header name and prefix). needsBaseUrl: no default endpoint.
+ * Model lists are only suggestions for Claude; for the others use "Load models" or type the id.
+ */
 export const PROVIDERS = {
-  anthropic: { label: 'Anthropic Claude (live)', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], baseUrl: 'https://api.anthropic.com' },
-  openai: { label: 'OpenAI-compatible (gpt-oss-120b, …)', models: ['openai/gpt-oss-120b', 'gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1' },
-  offline: { label: 'Offline heuristic (no model, fallback only)', models: ['heuristic-v1'] },
+  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
+  openai: { label: 'OpenAI', api: 'openai', models: [], baseUrl: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyHint: 'platform.openai.com → API keys' },
+  gemini: { label: 'Google Gemini', api: 'openai', models: [], baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', env: 'GEMINI_API_KEY', keyHint: 'aistudio.google.com → Get API key' },
+  azure: { label: 'Azure OpenAI', api: 'openai', models: [], baseUrl: '', env: 'AZURE_OPENAI_API_KEY', auth: { header: 'api-key', prefix: '' }, needsBaseUrl: true, keyHint: 'Azure portal → your Azure OpenAI resource → Keys and Endpoint', baseUrlHint: 'Full URL: https://<resource>.openai.azure.com/openai/deployments/<deployment>/chat/completions?api-version=<version>' },
+  mistral: { label: 'Mistral', api: 'openai', models: [], baseUrl: 'https://api.mistral.ai/v1', env: 'MISTRAL_API_KEY', keyHint: 'console.mistral.ai → API keys' },
+  groq: { label: 'Groq', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://api.groq.com/openai/v1', env: 'GROQ_API_KEY', keyHint: 'console.groq.com → API keys' },
+  openrouter: { label: 'OpenRouter (many models, one key)', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', keyHint: 'openrouter.ai → Keys' },
+  ollama: { label: 'Ollama (local, no key)', api: 'openai', models: [], baseUrl: 'http://localhost:11434/v1', env: 'OLLAMA_API_KEY', keyOptional: true, keyHint: 'No key needed. To call it from the hosted page, start Ollama with OLLAMA_ORIGINS set to this site.' },
+  custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The endpoint base URL (…/v1) or the full …/chat/completions URL' },
+  offline: { label: 'Offline heuristic (no model, fallback only)', api: 'offline', models: ['heuristic-v1'] },
 };
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // Claude is the default engine. Without a key the app shows an offline preview and asks for one.
-export const DEFAULT_SETTINGS = { provider: 'anthropic', apiKey: '', model: 'claude-opus-5-5', baseUrl: '', effort: 'high', temperature: 0, maxTokens: 16000 };
+export const DEFAULT_SETTINGS = { provider: 'anthropic', apiKey: '', model: 'claude-opus-5-5', baseUrl: '', authHeader: '', authPrefix: '', effort: 'high', temperature: 0, maxTokens: 16000, providersVersion: 2 };
+
+/** True when these settings can call a live model (a key is set, or the provider needs none). */
+export function isLive(settings) {
+  const p = PROVIDERS[settings?.provider];
+  return !!p && p.api !== 'offline' && (!!settings.apiKey || !!p.keyOptional);
+}
+
+/** Display name of the configured engine, e.g. "OpenAI · gpt-x" or "Anthropic Claude · claude-opus-5-5 · effort high". */
+export function engineLabel(s) {
+  const p = PROVIDERS[s?.provider];
+  if (!p) return String(s?.provider || 'unknown');
+  if (p.api === 'offline') return 'Offline heuristic';
+  return [p.label.split(' (')[0], s.model || '(no model)', p.effort ? `effort ${s.effort || 'high'}` : null].filter(Boolean).join(' · ');
+}
+
+/**
+ * Older builds had a single "openai" provider meaning "any OpenAI-compatible endpoint", with
+ * OpenRouter as the default. Map saved settings onto the named presets.
+ */
+export function migrateSettings(saved = {}) {
+  const s = { ...saved };
+  if (s.provider === 'openai' && !s.providersVersion) {
+    const u = String(s.baseUrl || '');
+    s.provider = !u || /openrouter\.ai/.test(u) ? 'openrouter' : /api\.openai\.com/.test(u) ? 'openai' : /api\.groq\.com/.test(u) ? 'groq' : 'custom';
+  }
+  if (s.provider && !PROVIDERS[s.provider]) s.provider = DEFAULT_SETTINGS.provider;
+  s.providersVersion = 2;
+  return s;
+}
 
 /**
  * Call the configured model.
@@ -22,11 +65,26 @@ export const DEFAULT_SETTINGS = { provider: 'anthropic', apiKey: '', model: 'cla
  * @returns {Promise<{ json?: object, text?: string, usage?: object, model?: string, assistantContent?: any }>}
  */
 export async function callModel(settings, req, fetchImpl = globalThis.fetch) {
+  const p = PROVIDERS[settings?.provider];
   if (!settings || settings.provider === 'offline') throw new Error('No model configured (offline mode).');
-  if (!settings.apiKey) throw new Error('API key missing — open Settings.');
-  if (settings.provider === 'anthropic') return callAnthropic(settings, req, fetchImpl);
-  if (settings.provider === 'openai') return callOpenAI(settings, req, fetchImpl);
-  throw new Error(`Unknown provider ${settings.provider}`);
+  if (!p) throw new Error(`Unknown provider ${settings.provider}`);
+  if (!settings.apiKey && !p.keyOptional) throw new Error('API key missing — open Settings.');
+  if (p.needsBaseUrl && !settings.baseUrl) throw new Error(`${p.label.split(' (')[0]} needs an endpoint URL — open Settings.`);
+  if (p.api === 'openai' && !settings.model && settings.provider !== 'azure') throw new Error('Choose a model in Settings (use "Load models" to see the ones your key can use).');
+  if (p.api === 'anthropic') return callAnthropic(settings, req, fetchImpl);
+  return callOpenAI(settings, req, fetchImpl);
+}
+
+/** fetch() that explains network failures (often a provider that blocks browser requests). */
+async function send(fetchImpl, url, init) {
+  try {
+    return await fetchImpl(url, init);
+  } catch (e) {
+    let host = url;
+    try { host = new URL(url).host; } catch { /* keep url */ }
+    const browser = typeof window !== 'undefined';
+    throw new Error(`Could not reach ${host} (${e.message}).${browser ? ' Check the endpoint URL. If it is right, this provider may not accept requests from a web page (CORS): use the command-line scorer, or ask the gateway owner to allow this site.' : ' Check the endpoint URL and your network.'}`);
+  }
 }
 
 // Current Claude models (Claude 5 family): adaptive thinking + effort; no sampling params.
@@ -80,7 +138,7 @@ async function callAnthropic(s, req, fetchImpl) {
       headers['anthropic-beta'] = FALLBACK_BETA;
       body.fallbacks = 'default';
     }
-    const res = await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    const res = await send(fetchImpl, url, { method: 'POST', headers, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const msg = data?.error?.message || res.statusText;
@@ -113,30 +171,87 @@ async function callAnthropic(s, req, fetchImpl) {
   throw new Error('Claude did not return a structured result. Try again.');
 }
 
+/** The /chat/completions URL: a base URL (…/v1) gets the path appended; a full URL is used as is. */
+export function chatUrl(s) {
+  const p = PROVIDERS[s.provider] || {};
+  const base = String(s.baseUrl || p.baseUrl || '').trim();
+  if (/\/chat\/completions(\?|$)/.test(base)) return base;
+  return `${base.replace(/\/+$/, '')}/chat/completions`;
+}
+
+/** Headers for an OpenAI-compatible call: the key goes in the provider's header with its prefix. */
+export function authHeaders(s) {
+  const p = PROVIDERS[s.provider] || {};
+  const header = (s.authHeader || p.auth?.header || 'authorization').trim();
+  let prefix = s.authPrefix != null && s.authPrefix !== '' ? s.authPrefix : (p.auth ? p.auth.prefix : 'Bearer');
+  if (s.authPrefix === 'none') prefix = '';
+  const h = { 'content-type': 'application/json' };
+  if (s.apiKey) h[header] = prefix ? `${prefix.trim()} ${s.apiKey}` : s.apiKey;
+  return h;
+}
+
+const normUsage = (u) => (u ? { input_tokens: u.prompt_tokens ?? u.input_tokens ?? 0, output_tokens: u.completion_tokens ?? u.output_tokens ?? 0 } : undefined);
+
 async function callOpenAI(s, req, fetchImpl) {
-  const body = {
-    model: s.model || 'openai/gpt-oss-120b',
-    max_tokens: s.maxTokens || 8000,
-    temperature: s.temperature ?? 0,
-    messages: [{ role: 'system', content: req.system }, ...req.messages],
-  };
-  if (req.tool) {
-    body.tools = [{ type: 'function', function: { name: req.tool.name, description: req.tool.description, parameters: req.tool.schema } }];
-    body.tool_choice = { type: 'function', function: { name: req.tool.name } };
+  const url = chatUrl(s);
+  const opt = { tokensParam: 'max_tokens', temperature: true, tools: !!req.tool };
+  let lastErr;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const system = req.tool && !opt.tools
+      ? `${req.system}\n\nRespond with ONLY a JSON object (no prose, no code fences) that matches this JSON Schema:\n${JSON.stringify(req.tool.schema)}`
+      : req.system;
+    const body = { model: s.model, messages: [{ role: 'system', content: system }, ...req.messages] };
+    body[opt.tokensParam] = s.maxTokens || 8000;
+    if (opt.temperature) body.temperature = s.temperature ?? 0;
+    if (req.tool && opt.tools) {
+      body.tools = [{ type: 'function', function: { name: req.tool.name, description: req.tool.description, parameters: req.tool.schema } }];
+      body.tool_choice = { type: 'function', function: { name: req.tool.name } };
+    }
+    const res = await send(fetchImpl, url, { method: 'POST', headers: authHeaders(s), body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = data?.error || (Array.isArray(data) ? data[0]?.error : null) || {};
+      const msg = err.message || data?.message || data?.detail || res.statusText || '';
+      // models and gateways differ in what they accept: drop the optional feature and retry
+      if ([400, 422].includes(res.status)) {
+        if (opt.tokensParam === 'max_tokens' && /max_tokens/.test(msg) && /max_completion_tokens|not supported|unsupported/i.test(msg)) { opt.tokensParam = 'max_completion_tokens'; continue; }
+        if (opt.temperature && /temperature/i.test(msg)) { opt.temperature = false; continue; }
+        if (opt.tools && /tool|function/i.test(msg)) { opt.tools = false; continue; }
+      }
+      if (res.status === 401 || res.status === 403) throw new Error(`Model API ${res.status}: ${msg || 'the key was rejected'}. Check the API key${PROVIDERS[s.provider]?.customAuth ? ' and the authentication header' : ''}.`);
+      if (res.status === 404) throw new Error(`Model API 404: ${msg || 'not found'}. Check the endpoint URL and the model name.`);
+      lastErr = new Error(`Model API ${res.status}: ${msg}`);
+      throw lastErr;
+    }
+    const msg = data.choices?.[0]?.message || {};
+    const content = typeof msg.content === 'string' ? msg.content : Array.isArray(msg.content) ? msg.content.map((c) => c.text || '').join('') : '';
+    const call = msg.tool_calls?.[0]?.function?.arguments;
+    let json;
+    if (call) json = typeof call === 'string' ? safeJson(call) : call;
+    else if (req.tool) json = safeJson(content);
+    // some models ignore tool_choice and answer in prose: ask once more for plain JSON
+    if (req.tool && !json && opt.tools) { opt.tools = false; continue; }
+    return { json, text: content, usage: normUsage(data.usage), model: data.model || s.model, assistantContent: content };
   }
-  const res = await fetchImpl(`${(s.baseUrl || PROVIDERS.openai.baseUrl).replace(/\/$/, '')}/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${s.apiKey}` },
-    body: JSON.stringify(body),
-  });
+  throw lastErr || new Error('The model did not return a structured result. Try again or choose another model.');
+}
+
+/** Ids of the models this key can use, for the model picker. */
+export async function listModels(s, fetchImpl = globalThis.fetch) {
+  const p = PROVIDERS[s.provider];
+  if (!p || p.api === 'offline') return [];
+  if (p.api === 'anthropic') {
+    const res = await send(fetchImpl, `${(s.baseUrl || p.baseUrl).replace(/\/$/, '')}/v1/models?limit=100`, { headers: { 'x-api-key': s.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${data?.error?.message || res.statusText}`);
+    return (data.data || []).map((m) => m.id);
+  }
+  const url = chatUrl(s).replace(/\/chat\/completions(\?.*)?$/, '/models$1');
+  const res = await send(fetchImpl, url, { headers: authHeaders(s) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Model API ${res.status}: ${data?.error?.message || res.statusText}`);
-  const msg = data.choices?.[0]?.message || {};
-  const call = msg.tool_calls?.[0]?.function?.arguments;
-  let json;
-  if (call) json = typeof call === 'string' ? safeJson(call) : call;
-  else if (req.tool) json = safeJson(msg.content || '');
-  return { json, text: msg.content || '', usage: data.usage, model: data.model, assistantContent: msg.content || '' };
+  const list = Array.isArray(data) ? data : data.data || data.models || [];
+  return list.map((m) => (typeof m === 'string' ? m : m.id || m.name)).filter(Boolean).map((id) => String(id).replace(/^models\//, '')).sort();
 }
 
 /** Parse the first JSON object in a string (tolerates code fences / prose around it). */

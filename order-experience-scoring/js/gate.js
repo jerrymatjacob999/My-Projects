@@ -7,7 +7,7 @@
 
 import { collectVocabulary, jaccard, uid } from './util.js';
 import { EVENT_TYPES } from './extractor.js';
-import { callModel, GATE_TOOL, gateSystemPrompt, memoryForPrompt } from './llm.js';
+import { callModel, isLive, GATE_TOOL, gateSystemPrompt, memoryForPrompt } from './llm.js';
 
 const TYPE_KEYWORDS = [
   ['MISSED_CONNECTION', /missed connection|missed (the )?connect/i],
@@ -188,7 +188,7 @@ export async function evaluateFeedback(fb, { history, result, store, settings, f
   let judge = 'deterministic';
   let judgeError = null;
 
-  if (settings && settings.provider !== 'offline' && settings.apiKey) {
+  if (isLive(settings)) {
     try {
       const event = fb.eventId ? result.events.find((e) => e.id === fb.eventId) : null;
       const resp = await callModel(settings, {

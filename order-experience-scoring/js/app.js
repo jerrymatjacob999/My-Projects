@@ -2,7 +2,7 @@ import { scoreOrder } from './scorer.js';
 import { Store } from './memory.js';
 import { evaluateFeedback, resolveReview, describeCondition } from './gate.js';
 import { answerQuestion } from './trace.js';
-import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel } from './llm.js';
+import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel, isLive, engineLabel, migrateSettings, listModels } from './llm.js';
 import { waterfallSvg } from './chart.js';
 import { getVersions, resolvePath, fmtDate } from './util.js';
 import { EVENT_TYPES } from './extractor.js';
@@ -24,14 +24,15 @@ const S = {
 function loadSettings() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('oes.settings') || '{}'); } catch { /* ignore */ }
-  // Older builds defaulted to offline; move a key-less offline setup onto Claude, the new default.
+  // Older builds defaulted to offline; move a key-less offline setup onto Claude, the default.
   if (saved.provider === 'offline' && !saved.apiKey && !saved.offlineChosen) delete saved.provider;
   if (saved.maxTokens && saved.maxTokens < 16000 && !saved.maxTokensChosen) delete saved.maxTokens;
-  return { ...DEFAULT_SETTINGS, ...saved };
+  return { ...DEFAULT_SETTINGS, ...migrateSettings(saved) };
 }
 function saveSettings() { localStorage.setItem('oes.settings', JSON.stringify(S.settings)); }
-const usingModel = () => S.settings.provider !== 'offline' && !!S.settings.apiKey;
-const needsKey = () => S.settings.provider !== 'offline' && !S.settings.apiKey;
+const usingModel = () => isLive(S.settings);
+const needsKey = () => S.settings.provider !== 'offline' && !isLive(S.settings);
+const providerName = (s = S.settings) => (PROVIDERS[s.provider]?.label || s.provider).split(' (')[0];
 
 // ------------------------------------------------------------------ live result cache
 // Model runs cost tokens, so the last live result per order is kept in this browser and reused
@@ -41,7 +42,7 @@ function hash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h 
 function fingerprint(o) {
   const s = S.settings;
   const mem = store.activeMemory().map((m) => `${m.id}:${m.updatedAt || m.createdAt || ''}`).join(',');
-  return hash(`${s.provider}|${s.model}|${s.effort}|${s.baseUrl}|${mem}|${JSON.stringify(o.history)}`);
+  return hash(`${s.provider}|${s.model}|${s.effort}|${s.baseUrl}|${s.authHeader || ''}|${mem}|${JSON.stringify(o.history)}`);
 }
 function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; } }
 function cacheResult(id, o) {
@@ -198,7 +199,7 @@ function render() {
 
 function renderBadge() {
   const s = S.settings;
-  $('#engineBadge').textContent = usingModel() ? `Engine: ${PROVIDERS[s.provider].label.split(' (')[0]} · ${s.model} · effort ${s.effort}` : needsKey() ? 'Engine: Claude (not connected) · offline preview' : 'Engine: offline heuristic';
+  $('#engineBadge').textContent = usingModel() ? `Engine: ${engineLabel(s)}` : needsKey() ? `Engine: ${providerName(s)} (not connected) · offline preview` : 'Engine: offline heuristic';
 }
 
 function renderSidebar() {
@@ -221,7 +222,7 @@ function renderMain() {
   const r = o.result;
   const busy = S.busy.has(S.selected);
   const p = r?.profile;
-  const connect = needsKey() ? `<div class="card connect"><div><b>Connect Claude to score with the live model.</b> Until then you are seeing the offline heuristic preview. Add your Anthropic API key in Settings. It stays in this browser and goes only to api.anthropic.com.</div><button class="btn primary" data-action="open-settings">Connect Claude</button></div>` : '';
+  const connect = needsKey() ? `<div class="card connect"><div><b>Connect ${esc(providerName())} to score with the live model.</b> Until then you are seeing the offline heuristic preview. Add your API key in Settings, or switch to another provider there. The key stays in this browser and goes only to the provider you chose.</div><button class="btn primary" data-action="open-settings">Open Settings</button></div>` : '';
   const head = `
     <div class="order-head">
       <div>
@@ -549,53 +550,123 @@ $('#scoreAllBtn').addEventListener('click', async () => { await scoreAll(); toas
 // ------------------------------------------------------------------ settings dialog
 const dlg = $('#settingsDlg');
 function fillModels(provider, keep) {
-  $('#modelList').innerHTML = PROVIDERS[provider].models.map((m) => `<option value="${m}">`).join('');
-  if (!keep || !$('#sModel').value) $('#sModel').value = PROVIDERS[provider].models[0];
-  $('#sBase').placeholder = PROVIDERS[provider].baseUrl || '';
+  const p = PROVIDERS[provider];
+  const listed = keep && S.modelCache?.[provider] ? S.modelCache[provider] : p.models;
+  $('#modelList').innerHTML = (listed || []).map((m) => `<option value="${esc(m)}">`).join('');
+  if (!keep) $('#sModel').value = p.models[0] || '';
+  $('#sModel').placeholder = provider === 'azure' ? 'Optional: the deployment is in the URL' : p.models.length ? '' : 'Type the model id, or click Load models';
+  $('#sBase').placeholder = p.baseUrl || (p.needsBaseUrl ? 'Required' : '');
+  if (!keep) { $('#sBase').value = ''; $('#sAuthHeader').value = ''; $('#sAuthPrefix').value = ''; }
+  $('#baseOpt').textContent = p.needsBaseUrl ? '(required)' : '(optional; leave empty for the default)';
+  $('#baseHint').textContent = p.baseUrlHint || '';
+  $('#keyHint').textContent = p.keyHint ? `Where to get it: ${p.keyHint}` : '';
+  $('#sKey').placeholder = p.keyOptional ? 'Not needed for this provider' : 'Stored only in this browser (localStorage)';
   const off = provider === 'offline';
-  ['#sModel', '#sKey', '#sBase', '#testBtn', '#sMax'].forEach((s) => { $(s).disabled = off; });
-  $('#sEffort').disabled = provider !== 'anthropic';
+  ['#sModel', '#sKey', '#sBase', '#testBtn', '#sMax', '#loadModelsBtn'].forEach((sel) => { $(sel).disabled = off; });
+  $('#baseWrap').hidden = off;
+  $('#authBox').hidden = p.api !== 'openai';
+  if (p.customAuth && !keep) $('#authBox').open = false;
+  $('#sEffort').disabled = !p.effort;
+  $('#effortNote').textContent = p.effort ? '(how hard Claude thinks)' : '(Claude only)';
 }
 $('#sProvider').innerHTML = Object.entries(PROVIDERS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
 $('#sEffort').innerHTML = EFFORTS.map((e) => `<option value="${e}">${e}</option>`).join('');
 function openSettings() {
   $('#sProvider').value = S.settings.provider;
-  $('#sModel').value = S.settings.model;
-  $('#sKey').value = S.settings.apiKey;
-  $('#sBase').value = S.settings.baseUrl;
+  $('#sModel').value = S.settings.model || '';
+  $('#sKey').value = S.settings.apiKey || '';
+  $('#sBase').value = S.settings.baseUrl || '';
+  $('#sAuthHeader').value = S.settings.authHeader || '';
+  $('#sAuthPrefix').value = S.settings.authPrefix || '';
   $('#sEffort').value = S.settings.effort || 'high';
   $('#sMax').value = S.settings.maxTokens || 16000;
   $('#testResult').textContent = '';
   fillModels(S.settings.provider, true);
+  $('#authBox').open = !!(S.settings.authHeader || S.settings.authPrefix);
   dlg.showModal();
-  if (S.settings.provider !== 'offline' && !S.settings.apiKey) $('#sKey').focus();
+  if (needsKey()) $('#sKey').focus();
 }
 $('#settingsBtn').addEventListener('click', openSettings);
-$('#sProvider').addEventListener('change', (e) => fillModels(e.target.value, false));
+// Each provider keeps its own key, model and endpoint, so switching back and forth needs no re-typing.
+const PROFILE_FIELDS = ['apiKey', 'model', 'baseUrl', 'authHeader', 'authPrefix'];
+function profileFor(provider) {
+  if (provider === S.settings.provider) return Object.fromEntries(PROFILE_FIELDS.map((f) => [f, S.settings[f] || '']));
+  return S.settings.profiles?.[provider] || null;
+}
+$('#sProvider').addEventListener('change', (e) => {
+  const provider = e.target.value;
+  fillModels(provider, false);
+  const saved = profileFor(provider);
+  $('#sKey').value = saved?.apiKey || '';
+  if (saved) {
+    if (saved.model) $('#sModel').value = saved.model;
+    $('#sBase').value = saved.baseUrl || ''; $('#sAuthHeader').value = saved.authHeader || ''; $('#sAuthPrefix').value = saved.authPrefix || '';
+    $('#authBox').open = !!(saved.authHeader || saved.authPrefix);
+  }
+  $('#testResult').textContent = saved?.apiKey ? `Using the key saved for ${PROVIDERS[provider].label.split(' (')[0]}.` : '';
+});
 const formSettings = () => {
   const provider = $('#sProvider').value;
   const maxTokens = Math.max(1024, Number($('#sMax').value) || 16000);
   return {
     ...S.settings, provider, model: $('#sModel').value.trim(), apiKey: $('#sKey').value.trim(), baseUrl: $('#sBase').value.trim(),
-    effort: $('#sEffort').value, maxTokens, maxTokensChosen: maxTokens !== 16000, offlineChosen: provider === 'offline',
+    authHeader: $('#sAuthHeader').value.trim(), authPrefix: $('#sAuthPrefix').value.trim(),
+    effort: $('#sEffort').value, maxTokens, maxTokensChosen: maxTokens !== 16000, offlineChosen: provider === 'offline', providersVersion: 2,
   };
 };
+/** Remember the outgoing provider's details under profiles, so it can be switched back to later. */
+function withProfiles(prev, next) {
+  const profiles = { ...(prev.profiles || {}) };
+  const keep = (s) => { if (s.provider && s.provider !== 'offline') profiles[s.provider] = Object.fromEntries(PROFILE_FIELDS.map((f) => [f, s[f] || ''])); };
+  keep(prev); keep(next);
+  return { ...next, profiles };
+}
+/** Settings that cannot work: returns a message, or '' when they look complete. */
+function settingsProblem(s) {
+  const p = PROVIDERS[s.provider];
+  if (p.api === 'offline') return '';
+  if (p.needsBaseUrl && !s.baseUrl) return `${p.label.split(' (')[0]} needs an endpoint URL.`;
+  if (s.baseUrl && !/^https?:\/\//i.test(s.baseUrl)) return 'The endpoint URL must start with https:// (or http:// for a local server).';
+  if (p.api === 'openai' && !s.model && s.provider !== 'azure' && (s.apiKey || p.keyOptional)) return 'Choose a model: type its id or click Load models.';
+  return '';
+}
+$('#loadModelsBtn').addEventListener('click', async () => {
+  const s = formSettings();
+  const problem = !s.apiKey && !PROVIDERS[s.provider].keyOptional ? 'Enter the API key first.' : PROVIDERS[s.provider].needsBaseUrl && !s.baseUrl ? 'Enter the endpoint URL first.' : '';
+  if (problem) { $('#testResult').textContent = `✗ ${problem}`; return; }
+  $('#testResult').textContent = 'Loading models…';
+  try {
+    const ids = await listModels(s);
+    S.modelCache = { ...(S.modelCache || {}), [s.provider]: ids };
+    $('#modelList').innerHTML = ids.map((m) => `<option value="${esc(m)}">`).join('');
+    if (!$('#sModel').value && ids.length) $('#sModel').value = ids[0];
+    $('#testResult').textContent = ids.length ? `✓ ${ids.length} models available. Pick one in the Model box (start typing to filter).` : 'The provider returned no models. Type the model id instead.';
+  } catch (e) { $('#testResult').textContent = `✗ Could not list models: ${e.message} You can still type the model id.`; }
+});
 $('#testBtn').addEventListener('click', async () => {
+  const s = formSettings();
+  const problem = settingsProblem(s) || (!s.apiKey && !PROVIDERS[s.provider].keyOptional ? 'Enter the API key first.' : '');
+  if (problem) { $('#testResult').textContent = `✗ ${problem}`; return; }
   $('#testResult').textContent = 'Testing…';
   try {
-    const r = await callModel({ ...formSettings(), maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
-    $('#testResult').textContent = `✓ Connected to ${r.model || formSettings().model}. Reply: ${(r.text || '').slice(0, 40)}`;
+    const r = await callModel({ ...s, maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
+    $('#testResult').textContent = `✓ Connected to ${r.model || s.model}. Reply: ${(r.text || '').slice(0, 40)}`;
   } catch (e) { $('#testResult').textContent = `✗ ${e.message}`; }
 });
+$('#saveSettings').addEventListener('click', (e) => {
+  const problem = settingsProblem(formSettings());
+  if (problem) { e.preventDefault(); $('#testResult').textContent = `✗ ${problem}`; }
+});
+const engineKey = (s) => JSON.stringify([s.provider, s.model, s.effort, s.apiKey, s.baseUrl, s.authHeader, s.authPrefix]);
 dlg.addEventListener('close', async () => {
   if (dlg.returnValue !== 'save') return;
-  const before = JSON.stringify([S.settings.provider, S.settings.model, S.settings.effort, S.settings.apiKey, S.settings.baseUrl]);
-  S.settings = formSettings();
+  const before = engineKey(S.settings);
+  S.settings = withProfiles(S.settings, formSettings());
   saveSettings();
   render();
   if (needsKey()) { toast('Add an API key to score with the live model. Showing the offline preview for now.', 5000); return; }
-  if (before === JSON.stringify([S.settings.provider, S.settings.model, S.settings.effort, S.settings.apiKey, S.settings.baseUrl])) return;
-  if (usingModel()) { toast(`Scoring with ${S.settings.model}…`); await scoreLiveWhereNeeded(); }
+  if (before === engineKey(S.settings)) return;
+  if (usingModel()) { toast(`Scoring with ${engineLabel(S.settings)}…`); await scoreLiveWhereNeeded(); }
   else { toast('Switched to offline scoring.'); await scoreAll(); }
 });
 
@@ -606,7 +677,7 @@ dlg.addEventListener('close', async () => {
   await loadSamples();
   render();
   if (!usingModel()) {
-    await scoreAll(); // offline engine, or the offline preview until Claude is connected
+    await scoreAll(); // offline engine, or the offline preview until a model is connected
     if (needsKey() && !sessionStorage.getItem('oes.askedKey')) { sessionStorage.setItem('oes.askedKey', '1'); openSettings(); }
     return;
   }

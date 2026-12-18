@@ -4,20 +4,25 @@
 //   node eval/run.mjs --data <dataset.zip|folder> [options]
 //
 // Options
-//   --engine offline|anthropic   scoring engine (default offline)
-//   --model <id>                 Claude model (default claude-opus-5-5)
-//   --effort low|medium|high|xhigh|max   (default high)
+//   --engine <provider>          offline (default) or a live provider: anthropic, openai, gemini, azure,
+//                                mistral, groq, openrouter, ollama, custom. Key: the provider's variable
+//                                (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, …) or LLM_API_KEY
+//   --model <id>                 model (default claude-opus-5-5 for anthropic; required for most others)
+//   --base-url <url>             endpoint (required for azure and custom)
+//   --auth-header <name>         header that carries the key (default Authorization)
+//   --auth-prefix <text|none>    text before the key (default Bearer)
+//   --effort low|medium|high|xhigh|max   (Claude only; default high)
 //   --max-tokens <n>             (default 16000)
 //   --memory <file|none>         memory to score with (default memory/seed-memory.json)
 //   --trials <n>                 independent scores per order (default 3)
 //   --sample all|<n>|per-scenario:<k>    stratified sample (default all)
 //   --perturb rename,shift,reid|none     robustness re-scores (default all three)
-//   --judge none|anthropic       RAGAS-style LLM judge on the first trial (default none)
+//   --judge none|<provider>      RAGAS-style LLM judge on the first trial (default none)
 //   --judge-model <id>           (default: same as --model)
 //   --concurrency <n>            parallel calls (default 4; offline runs serially)
 //   --budget-usd <x>             stop scheduling calls once estimated spend reaches x
 //   --estimate                   print the plan and cost estimate, call nothing
-//   --yes                        required for a paid run (anthropic engine or judge)
+//   --yes                        required for a paid run (a live engine or judge)
 //   --name <name>                run name (default <engine>-<date>)
 //   --out <file>                 run record (default eval/runs/<name>.json)
 //   --resume                     continue an interrupted run from --out
@@ -37,7 +42,7 @@ import { PERTURBATIONS } from './lib/perturb.mjs';
 import { expectationsFrom } from './lib/kpis.mjs';
 import { extractTimeline } from '../js/extractor.js';
 import { scoreHeuristic } from '../js/heuristic.js';
-import { scoringSystemPrompt, scoringUserMessage, SCORE_TOOL } from '../js/llm.js';
+import { scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS } from '../js/llm.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..');
@@ -50,7 +55,10 @@ export function parseArgs(argv) {
       case '--data': a.data = v(); break;
       case '--index': a.index = v(); break;
       case '--engine': a.engine = v(); break;
-      case '--model': a.model = v(); break;
+      case '--model': a.model = v(); a.modelSet = true; break;
+      case '--base-url': a.baseUrl = v(); break;
+      case '--auth-header': a.authHeader = v(); break;
+      case '--auth-prefix': a.authPrefix = v(); break;
       case '--effort': a.effort = v(); break;
       case '--max-tokens': a.maxTokens = Number(v()); break;
       case '--memory': a.memory = v(); break;
@@ -74,8 +82,9 @@ export function parseArgs(argv) {
     }
   }
   for (const p of a.perturb) if (!PERTURBATIONS[p]) throw new Error(`Unknown perturbation ${p}. Use ${Object.keys(PERTURBATIONS).join(', ')} or none.`);
-  if (!['offline', 'anthropic'].includes(a.engine)) throw new Error('--engine must be offline or anthropic');
-  if (!['none', 'anthropic'].includes(a.judge)) throw new Error('--judge must be none or anthropic');
+  if (!PROVIDERS[a.engine]) throw new Error(`--engine must be one of: ${Object.keys(PROVIDERS).join(', ')}`);
+  if (a.judge !== 'none' && (!PROVIDERS[a.judge] || a.judge === 'offline')) throw new Error(`--judge must be none or a live provider: ${Object.keys(PROVIDERS).filter((k) => k !== 'offline').join(', ')}`);
+  if (a.engine !== 'offline' && a.engine !== 'anthropic' && !a.modelSet) a.model = PROVIDERS[a.engine].models[0] || '';
   return a;
 }
 
@@ -94,7 +103,7 @@ export async function estimate({ dataset, rows, args, memory }) {
     return (args.systemPrompt || scoringSystemPrompt(80)).length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: memory.filter((m) => m.status === 'active'), previous: null, baseline: 80, reference: scoreHeuristic(timeline, memory.filter((m) => m.status === 'active')).events }).length;
   }));
   const inputTokens = Math.round(chars.reduce((s, c) => s + c, 0) / chars.length / 3.2);
-  return estimateRun({ engine: args.engine, model: args.model, effort: args.effort, judgeModel: args.judgeModel, orders: rows.length, trials: args.trials, perturbCount: args.perturb.length, judge: args.judge === 'anthropic', inputTokens, customKpis: args.customKpiCount || 0 });
+  return estimateRun({ engine: args.engine, model: args.model, effort: args.effort, judgeModel: args.judgeModel, orders: rows.length, trials: args.trials, perturbCount: args.perturb.length, judge: args.judge !== 'none', inputTokens, customKpis: args.customKpiCount || 0 });
 }
 
 async function main() {
@@ -118,20 +127,23 @@ async function main() {
   const out = args.out || path.join(HERE, 'runs', `${name}.json`);
 
   console.log(`Dataset   ${dataset.index.length} orders in ${path.basename(dataset.source)}; running ${rows.length} (sample: ${args.sample})`);
-  console.log(`Engine    ${args.engine === 'offline' ? 'offline heuristic' : `${args.model}, effort ${args.effort}`}; memory ${memoryLabel}`);
+  console.log(`Engine    ${args.engine === 'offline' ? 'offline heuristic' : `${args.engine}: ${args.model || '(endpoint default)'}${PROVIDERS[args.engine].effort ? `, effort ${args.effort}` : ''}`}; memory ${memoryLabel}`);
   console.log(`Plan      ${args.trials} trial(s) per order, perturbations: ${args.perturb.join(', ') || 'none'}, judge: ${args.judge}`);
   if (paid) {
     console.log(`Calls     ${est.scoringCalls} scoring${est.judgeCalls ? ` + ${est.judgeCalls} judge` : ''}`);
-    if (args.engine !== 'offline') console.log(`Tokens    ~${est.inputTokensPerCall} in / ~${est.outputTokensPerCall} out per scoring call (output is an assumption for effort ${args.effort})`);
-    console.log(`Estimate  ~$${est.totalUsd.toFixed(2)} at list prices${Number.isFinite(args.budgetUsd) ? `; budget cap $${args.budgetUsd}` : ''}`);
+    if (args.engine !== 'offline') console.log(`Tokens    ~${est.inputTokensPerCall} in / ~${est.outputTokensPerCall} out per scoring call (output is an assumption${PROVIDERS[args.engine].effort ? ` for effort ${args.effort}` : ''})`);
+    console.log(`Estimate  ~$${est.totalUsd.toFixed(2)} at list prices${Number.isFinite(args.budgetUsd) ? `; budget cap $${args.budgetUsd}` : ''}${est.totalUsd === 0 ? ' (no list price known for this model: check it with the provider)' : ''}`);
   }
   if (args.estimate) return;
-  if (paid && !args.yes) { console.log('\nThis run calls the Claude API and costs money. Re-run with --yes to start it (add --budget-usd to cap spend).'); process.exit(2); }
+  if (paid && !args.yes) { console.log('\nThis run calls a paid model API. Re-run with --yes to start it (add --budget-usd to cap spend).'); process.exit(2); }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  const engine = makeEngine({ engine: args.engine, model: args.model, effort: args.effort, maxTokens: args.maxTokens, apiKey, memory, systemPrompt: args.systemPrompt });
-  const judge = args.judge === 'anthropic' ? { settings: { provider: 'anthropic', apiKey, model: args.judgeModel || args.model, effort: 'medium', maxTokens: 8000 }, systemPrompt: expectations.judgeSystemPrompt || undefined, customKpis: (expectations.customKpis || []).filter((c) => c.enabled !== false) } : null;
-  if (judge && !apiKey) throw new Error('--judge anthropic needs ANTHROPIC_API_KEY in the environment.');
+  const keyFor = (prov) => (PROVIDERS[prov]?.env && process.env[PROVIDERS[prov].env]) || process.env.LLM_API_KEY || '';
+  const conn = { baseUrl: args.baseUrl || '', authHeader: args.authHeader || '', authPrefix: args.authPrefix || '' };
+  const engine = makeEngine({ engine: args.engine, model: args.model, effort: args.effort, maxTokens: args.maxTokens, apiKey: keyFor(args.engine), ...conn, memory, systemPrompt: args.systemPrompt });
+  const sameProvider = args.judge === args.engine;
+  const judgeModel = args.judgeModel || (sameProvider ? args.model : PROVIDERS[args.judge]?.models[0] || '');
+  const judge = args.judge !== 'none' ? { settings: { provider: args.judge, apiKey: keyFor(args.judge), model: judgeModel, ...(sameProvider ? conn : {}), effort: 'medium', maxTokens: 8000 }, systemPrompt: expectations.judgeSystemPrompt || undefined, customKpis: (expectations.customKpis || []).filter((c) => c.enabled !== false) } : null;
+  if (judge && !judge.settings.apiKey && !PROVIDERS[args.judge].keyOptional) throw new Error(`--judge ${args.judge} needs ${PROVIDERS[args.judge].env || 'LLM_API_KEY'} in the environment.`);
 
   const previous = args.resume && fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null;
   fs.mkdirSync(path.dirname(out), { recursive: true });
