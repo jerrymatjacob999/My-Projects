@@ -3,6 +3,7 @@
 
 import { scoreOrder } from '../../js/scorer.js';
 import { resolvePath } from '../../js/util.js';
+import { PROVIDERS } from '../../js/llm.js';
 
 /** USD per million tokens (input, output). Used for cost estimates and actual spend. */
 export const PRICING = {
@@ -28,15 +29,19 @@ const TRANSIENT = /API (408|409|429|500|502|503|504|529)\b|overloaded|ECONNRESET
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * engine: 'offline' | 'anthropic'. Returns { id, settings, score(history) }.
+ * engine: 'offline' or a provider id from js/llm.js PROVIDERS ('anthropic', 'openai', 'gemini',
+ * 'azure', 'custom', …). Returns { id, settings, score(history) }.
  * score() never throws: errors are recorded on the trial so the ops KPI can count them.
  */
-export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effort = 'high', maxTokens = 16000, apiKey, memory = [], systemPrompt, fetchImpl, retries = 4, backoffMs = 2000 } = {}) {
+export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effort = 'high', maxTokens = 16000, apiKey, baseUrl = '', authHeader = '', authPrefix = '', memory = [], systemPrompt, fetchImpl, retries = 4, backoffMs = 2000 } = {}) {
   const store = frozenStore(memory);
-  const settings = engine === 'offline' ? { provider: 'offline' } : { provider: engine, apiKey, model, effort, maxTokens, baseUrl: '', ...(systemPrompt ? { systemPrompt } : {}) };
-  if (engine !== 'offline' && !apiKey) throw new Error('The anthropic engine needs ANTHROPIC_API_KEY in the environment.');
+  const p = PROVIDERS[engine];
+  if (!p) throw new Error(`Unknown engine "${engine}". Use offline or one of: ${Object.keys(PROVIDERS).filter((k) => k !== 'offline').join(', ')}.`);
+  const settings = engine === 'offline' ? { provider: 'offline' } : { provider: engine, apiKey, model, effort, maxTokens, baseUrl, authHeader, authPrefix, ...(systemPrompt ? { systemPrompt } : {}) };
+  if (engine !== 'offline' && !apiKey && !p.keyOptional) throw new Error(`The ${engine} engine needs an API key${p.env ? ` (${p.env} in the environment for the CLI)` : ''}.`);
+  if (engine !== 'offline' && p.needsBaseUrl && !baseUrl) throw new Error(`The ${engine} engine needs an endpoint URL.`);
   return {
-    id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model}/${effort}${systemPrompt ? '/custom-prompt' : ''}`,
+    id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model || 'default'}${p.effort ? `/${effort}` : ''}${systemPrompt ? '/custom-prompt' : ''}`,
     settings,
     async score(history) {
       const t0 = Date.now();

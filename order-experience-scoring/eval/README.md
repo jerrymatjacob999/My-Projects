@@ -90,7 +90,14 @@ node eval/run.mjs --data ds.zip --engine anthropic --sample 20 --trials 3 --pert
 node eval/run.mjs --data ds.zip --engine anthropic --sample per-scenario:3 --trials 3 --perturb rename \
   --judge anthropic --budget-usd 80 --yes --name opus-5-5-high
 node eval/report.mjs --run eval/runs/opus-5-5-high.json --baseline eval/runs/offline-no-memory.json
+
+# Another provider with your own key (OpenAI, Gemini, Azure, Mistral, Groq, OpenRouter, Ollama, or a gateway)
+OPENAI_API_KEY=... node eval/run.mjs --data ds.zip --engine openai --model <model-id> --sample 20 --trials 3 --yes
+LLM_API_KEY=... node eval/run.mjs --data ds.zip --engine custom --base-url https://gateway.example.com/v1 \
+  --auth-header X-Api-Key --auth-prefix none --model <model-id> --sample 20 --judge custom --yes
 ```
+
+* Each provider reads its own key variable (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_API_KEY`, …) or `LLM_API_KEY`. `--judge <provider>` runs the judge on any provider; on the same provider as `--engine` it reuses the endpoint and model. List prices are known only for Claude, so other providers show a $0 estimate and `--budget-usd` cannot stop them.
 
 * A paid run does not start without `--yes`. `--budget-usd` stops new calls once the spend estimated from real usage reaches the cap.
 * Progress is checkpointed every 25 calls. After an interruption or a budget stop, re-run with `--resume` and the same `--name`.

@@ -2,7 +2,7 @@
 // With a model configured the question goes to the model with the full scored context.
 // Offline, a deterministic retriever answers from the same data, with the same citations.
 
-import { callModel, TRACE_SYSTEM, memoryForPrompt } from './llm.js';
+import { callModel, isLive, TRACE_SYSTEM, memoryForPrompt } from './llm.js';
 import { detectEventType } from './gate.js';
 
 const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
@@ -94,7 +94,7 @@ export function answerOffline(question, { result, store }) {
  * returned thread back on the next question.
  */
 export async function answerQuestion(question, { result, store, settings, thread = [], fetchImpl }) {
-  if (!settings || settings.provider === 'offline' || !settings.apiKey) return { text: answerOffline(question, { result, store }), engine: 'offline', thread };
+  if (!isLive(settings)) return { text: answerOffline(question, { result, store }), engine: 'offline', thread };
   let messages;
   if (thread.length) {
     messages = [...thread, { role: 'user', content: question }];

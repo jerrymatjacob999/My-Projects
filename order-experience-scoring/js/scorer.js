@@ -5,6 +5,7 @@ import { extractTimeline } from './extractor.js';
 import { scoreHeuristic, keyDrivers, BASELINE } from './heuristic.js';
 import { callModel, SCORE_TOOL, scoringSystemPrompt, scoringUserMessage } from './llm.js';
 import { resolvePath, clamp, bandFor } from './util.js';
+import { makeRedactor } from './privacy.js';
 
 export async function scoreOrder(history, { settings, store, fetchImpl } = {}) {
   const timeline = extractTimeline(history);
@@ -26,19 +27,23 @@ export async function scoreOrder(history, { settings, store, fetchImpl } = {}) {
 
 async function scoreWithModel(history, timeline, memory, { settings, store, fetchImpl }) {
   const previous = store?.previousRun(timeline.orderId);
+  // The rule-based scale gives every event a standard impact (memory included). The model starts
+  // from it, so the same facts get the same points from one run to the next.
+  const reference = new Map(scoreHeuristic(timeline, memory).events.map((e) => [e.id, e]));
+  const privacy = makeRedactor(history, timeline.orderId);
   const resp = await callModel(settings, {
     // settings.systemPrompt lets the evaluation harness A/B-test prompt variants
     system: settings.systemPrompt || scoringSystemPrompt(BASELINE),
-    messages: [{ role: 'user', content: scoringUserMessage({ timeline, memory, previous, baseline: BASELINE }) }],
+    messages: [{ role: 'user', content: scoringUserMessage({ timeline, memory, previous, baseline: BASELINE, reference, redact: privacy.redact }) }],
     tool: SCORE_TOOL,
   }, fetchImpl);
   const out = resp.json;
   if (!out || !Array.isArray(out.events)) throw new Error('The model did not return a structured score. Try again or switch to offline mode.');
-  return mergeModelScore(history, timeline, out, settings, resp.usage, resp.model);
+  return mergeModelScore(history, timeline, privacy.restore(out), settings, resp.usage, resp.model, reference);
 }
 
 /** Combine model output with the extracted timeline and validate grounding. Exported for tests. */
-export function mergeModelScore(history, timeline, out, settings, usage, servedModel) {
+export function mergeModelScore(history, timeline, out, settings, usage, servedModel, reference = new Map()) {
   const warnings = [];
   const model = settings.model || 'claude-opus-5-5';
   if (servedModel && !String(servedModel).startsWith(model)) warnings.push(`Requested ${model}, but the API answered with ${servedModel} (server-side fallback).`);
@@ -56,7 +61,9 @@ export function mergeModelScore(history, timeline, out, settings, usage, servedM
       factors: [{ points: Number(s?.impact) || 0, label: s?.rationale || 'n/a' }],
       citedPaths: paths.filter((p) => !ungrounded.includes(p)),
       ungroundedPaths: ungrounded,
-      memoryApplied: s?.memoryApplied || [],
+      // memory counted in the reference impact was applied even if the model forgot to list it
+      memoryApplied: [...new Set([...(s?.memoryApplied || []), ...(s ? reference.get(e.id)?.memoryApplied || [] : [])])],
+      referenceImpact: reference.get(e.id)?.impact,
     };
   });
   for (const id of byId.keys()) if (!timeline.events.some((e) => e.id === id)) warnings.push(`The model scored unknown event id ${id}; ignored.`);

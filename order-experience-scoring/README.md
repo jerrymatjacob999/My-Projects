@@ -41,11 +41,42 @@ your Anthropic API key (create one at console.anthropic.com → API keys). Until
 "Connect Claude" banner is shown and the scores are an offline heuristic preview. Once the key
 is saved, every order is scored live, three at a time, starting with the open one.
 
-| Provider | Model (default) | Notes |
-|---|---|---|
-| **Anthropic Claude (default)** | `claude-opus-5-5` (also `claude-sonnet-5-5`, `claude-haiku-5-5`) | Called from the browser. Structured output via a strict tool, adaptive thinking, adjustable effort |
-| OpenAI-compatible | `openai/gpt-oss-120b` | Any `/chat/completions` endpoint: OpenRouter (default), Groq (`https://api.groq.com/openai/v1`, model `openai/gpt-oss-120b`), Together, or self-hosted vLLM |
-| Offline (fallback) | `heuristic-v1` | Deterministic points per event; no key required |
+### Use your own LLM (any provider, your own key)
+
+Open **Settings**, pick a **Provider**, paste that provider's API key, choose a model (or click
+**Load models** to list the ones your key can use) and **Save**. Each provider keeps its own
+key, model and endpoint in the browser, so you can switch back and forth without re-typing.
+The Evaluation page uses the same list and the same saved keys.
+
+| Provider | Endpoint (default) | Key | Notes |
+|---|---|---|---|
+| **Anthropic Claude (default)** | `https://api.anthropic.com` | console.anthropic.com → API keys | Strict tool output, adaptive thinking, adjustable effort, refusal fallback |
+| OpenAI | `https://api.openai.com/v1` | platform.openai.com → API keys | |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | aistudio.google.com → Get API key | Gemini's OpenAI-compatible endpoint |
+| Azure OpenAI | your deployment URL (required) | Azure portal → Keys and Endpoint | Paste the full `…/openai/deployments/<deployment>/chat/completions?api-version=…` URL; the key goes in the `api-key` header |
+| Mistral | `https://api.mistral.ai/v1` | console.mistral.ai → API keys | |
+| Groq | `https://api.groq.com/openai/v1` | console.groq.com → API keys | |
+| OpenRouter | `https://openrouter.ai/api/v1` | openrouter.ai → Keys | One key, many model families |
+| Ollama (local) | `http://localhost:11434/v1` | none | For the hosted page, start Ollama with `OLLAMA_ORIGINS` set to the site |
+| **Other OpenAI-compatible endpoint** | your URL (required) | the token your gateway issued | A company AI gateway, LiteLLM, vLLM or any service that speaks `/chat/completions`. Under **Authentication header** set a different header (e.g. `X-Api-Key`) or prefix (`Token`, or `none` for the bare key) |
+| Offline (fallback) | none | none | Deterministic points per event |
+
+Notes for non-Claude providers:
+
+- **Same scoring, same safeguards.** Every provider gets the same prompt, the same reference
+  points per event and the same privacy masking (names, e-mails, order and ticket numbers are
+  replaced before sending). The app checks every answer the same way: cited evidence must exist
+  and the score is the sum of the event impacts.
+- **Structured output.** The app asks for a function call. If a model or gateway does not
+  support tools, or answers in prose, it retries once asking for plain JSON. Models that need
+  `max_completion_tokens` or reject `temperature` are handled automatically.
+- **Browser access (CORS).** The web page calls the provider directly from your browser. Some
+  providers and most company gateways block calls from web pages. **Test connection** then says
+  "Could not reach …". Use the command line (below), which has no such limit, or ask the gateway
+  owner to allow the site.
+- **Cost.** Only Claude has list prices built in, so the Evaluation page cannot estimate the cost
+  of other providers or stop a run at a budget. Check the price with your provider.
+- **Effort** applies to Claude only.
 
 Settings also has **Effort** (`low` … `max`, default `high`: how hard Claude thinks; lower is
 cheaper and faster) and **Max output tokens** (default 16000). **Test connection** makes one tiny
@@ -86,9 +117,18 @@ export ANTHROPIC_API_KEY=…                                # your key; the CLI 
 node cli/score.mjs samples/*.json
 node cli/score.mjs --model claude-sonnet-5-5 --effort medium --verbose order.json
 node cli/score.mjs --provider offline samples/*.json      # heuristic, no key
-OPENAI_API_KEY=…    node cli/score.mjs --provider openai --model openai/gpt-oss-120b --base-url https://api.groq.com/openai/v1 order.json
-npm test                                                  # 34 tests, model APIs mocked
+OPENAI_API_KEY=… node cli/score.mjs --provider openai --list-models
+OPENAI_API_KEY=… node cli/score.mjs --provider openai --model <model-id> order.json
+GEMINI_API_KEY=… node cli/score.mjs --provider gemini --model <model-id> order.json
+LLM_API_KEY=…    node cli/score.mjs --provider custom --base-url https://gateway.example.com/v1 \
+                   --auth-header X-Api-Key --auth-prefix none --model <model-id> order.json
+npm test                                                  # model APIs mocked
 ```
+
+Each provider reads its own key variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `AZURE_OPENAI_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`,
+`OPENROUTER_API_KEY`); `LLM_API_KEY` works for any of them. The evaluation runner takes the
+same `--engine <provider> --base-url --auth-header --auth-prefix` options.
 
 ---
 
@@ -118,6 +158,14 @@ tab shows it only as a reference to compare against.
 - **Frontier model**: receives the order profile, the event timeline with evidence, the active
   memory and its own previous score for the order. It returns an impact, rationale, cited paths
   and the memory ids it applied for each event. It may also propose events the extractor missed.
+  - **Reference points**: each event comes with its standard impact from the offline points scale
+    (matching memory rules already counted). Claude uses it by default and moves at most 3 points,
+    naming the fact that justifies the move. The same facts therefore get the same points from one
+    run to the next, and memory rules such as "an extra 2 points" always add to the same base.
+  - **Privacy**: passenger names, e-mail addresses, the order number and ticket numbers are replaced
+    with placeholders ("Passenger 1", "this order") before anything is sent (`js/privacy.js`), and
+    swapped back in Claude's explanations. Two customers with the same experience get the same
+    input, whatever their name or booking number.
   The app then **verifies** the output:
   - Cited paths that don't exist are dropped and flagged.
   - Proposed events without valid evidence are rejected.
@@ -199,7 +247,7 @@ node eval/report.mjs --run eval/runs/offline-mock-memory.json --baseline eval/ru
   browser. Upload the order histories, enter your Claude key, set the test strategy (runs per order,
   sample, robustness edits, judge, budget, baseline) and the KPI definitions, including custom KPIs
   written as prompts. Then run it and read or download the report.
-* The `--engine anthropic` option scores with Claude. It has a cost estimate (`--estimate`), a budget cap, checkpoint/resume and an optional LLM judge.
+* The `--engine anthropic` option scores with Claude (`--engine openai|gemini|azure|mistral|groq|openrouter|ollama|custom` uses another provider with your own key). It has a cost estimate (`--estimate`), a budget cap, checkpoint/resume and an optional LLM judge.
 * The reference report is in [`eval/reports/offline-mock-memory/`](eval/reports/offline-mock-memory/report.html). On GitHub Pages it is at `…/eval/reports/offline-mock-memory/report.html`.
 * See [`eval/README.md`](eval/README.md) for the KPIs, configuration and guarantees.
 
@@ -214,6 +262,7 @@ js/extractor.js              order history → evidence-backed event timeline
 js/heuristic.js              offline scoring engine + memory application
 js/llm.js                    Claude / OpenAI-compatible providers, prompts, tool schemas
 js/scorer.js                 orchestration + grounding / consistency checks on model output
+js/privacy.js                hides names, e-mails, order and ticket numbers from the model
 js/gate.js                   feedback & eval gate
 js/memory.js                 memory, feedback log, previous runs (localStorage / in-memory)
 js/trace.js                  traceability Q&A

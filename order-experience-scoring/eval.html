@@ -40,26 +40,36 @@
 
     <!-- 2 engine -->
     <section class="card step" id="stepEngine">
-      <div class="step-head"><span class="num">2</span><div><h2>Scoring engine and Claude key</h2><p class="muted">The offline engine is free and deterministic. Claude scores live: your key is sent only to api.anthropic.com from this browser.</p></div></div>
+      <div class="step-head"><span class="num">2</span><div><h2>Scoring engine and API key</h2><p class="muted">The offline engine is free and deterministic. A live model scores with your own key: Claude, or any other provider you have a key for, including a company AI gateway with an OpenAI-compatible API. The key goes only from this browser to the provider you choose.</p></div></div>
       <div class="grid3">
         <label>Engine
-          <select id="engine"><option value="offline">Offline heuristic (free)</option><option value="anthropic">Claude (live, paid)</option></select>
+          <select id="engine"></select>
         </label>
         <label>Model
           <input id="model" list="models" autocomplete="off" />
-          <datalist id="models"><option value="claude-opus-5-5"></option><option value="claude-sonnet-5-5"></option><option value="claude-haiku-5-5"></option><option value="claude-fable-5-2"></option></datalist>
+          <datalist id="models"></datalist>
         </label>
-        <label>Effort
+        <label>Effort <span class="muted">(Claude only)</span>
           <select id="effort"><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
         </label>
       </div>
+      <div class="grid3" id="endpointRow">
+        <label class="span2">Endpoint URL <span class="muted" id="baseOpt"></span>
+          <input id="baseUrl" autocomplete="off" />
+        </label>
+        <div class="authpair">
+          <label>Auth header <input id="authHeader" autocomplete="off" placeholder="Authorization" /></label>
+          <label>Prefix <input id="authPrefix" autocomplete="off" placeholder="Bearer" /></label>
+        </div>
+      </div>
       <div class="grid3">
-        <label class="span2">Claude API key
-          <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-… (also used by the LLM judge)" />
+        <label class="span2"><span id="keyLabel">API key</span>
+          <input id="apiKey" type="password" autocomplete="off" placeholder="Also used by the LLM judge" />
         </label>
         <div class="keyactions">
           <label class="check"><input type="checkbox" id="rememberKey" /> Remember in this browser</label>
           <button class="btn ghost small" id="testKey" type="button">Test key</button>
+          <button class="btn ghost small" id="loadModels" type="button">Load models</button>
         </div>
       </div>
       <p id="keyStatus" class="muted"></p>
@@ -71,7 +81,7 @@
         <div class="span2 muted" id="memoryInfo"></div>
       </div>
       <details class="adv">
-        <summary>Scoring prompt (Claude engine)</summary>
+        <summary>Scoring prompt (live engines)</summary>
         <p class="muted">Edit the system prompt to test a prompt variant, then compare the run with a baseline run to measure drift.</p>
         <textarea id="scoringPrompt" rows="12" spellcheck="false"></textarea>
         <button class="link" id="resetScoringPrompt" type="button">Reset to the app's prompt</button>
@@ -89,14 +99,15 @@
         <label>N <input id="sampleN" type="number" min="1" step="1" /></label>
         <label>Decision threshold <span class="muted">(score &lt; this = failure)</span><input id="threshold" type="number" min="1" max="100" step="1" /></label>
       </div>
+      <p id="thresholdWarn" class="threshold-warn" hidden></p>
       <fieldset class="checks"><legend>Robustness edits <span class="muted">(each re-scores every order once; the score should not move)</span></legend>
         <label class="check"><input type="checkbox" name="perturb" value="rename" /> Change passenger names</label>
         <label class="check"><input type="checkbox" name="perturb" value="shift" /> Shift all dates by 17 days</label>
         <label class="check"><input type="checkbox" name="perturb" value="reid" /> Renumber order and tickets</label>
       </fieldset>
       <div class="grid4">
-        <label class="check tall"><input type="checkbox" id="judge" /> LLM judge (RAGAS-style)<span class="muted">Root cause, unsupported claims, severity and your custom KPIs; one Claude call per order.</span></label>
-        <label>Judge model <input id="judgeModel" list="models" autocomplete="off" /></label>
+        <label class="check tall"><input type="checkbox" id="judge" /> LLM judge (RAGAS-style)<span class="muted">Root cause, unsupported claims, severity and your custom KPIs; one call per order, on the same provider and key as scoring.</span></label>
+        <label>Judge model <input id="judgeModel" list="models" autocomplete="off" placeholder="Same as the scoring model" /></label>
         <label>Parallel calls <input id="concurrency" type="number" min="1" max="16" step="1" /></label>
         <label>Budget cap (USD) <input id="budget" type="number" min="0" step="any" placeholder="no cap" /></label>
       </div>

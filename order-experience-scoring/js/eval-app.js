@@ -1,6 +1,6 @@
 // Evaluation page: upload labelled order histories, set the test strategy and KPI definitions,
-// run the scorer (offline or Claude) in this browser and view the KPI report.
-// Everything runs client-side; the Claude key goes only to api.anthropic.com.
+// run the scorer (offline or a live model) in this browser and view the KPI report.
+// Everything runs client-side; the API key goes only to the provider the user chose.
 
 import { zipDirectory, parseCsv, normaliseIndex, sampleRows, stripLeakage } from '../eval/lib/dataset-core.mjs';
 import { makeEngine, estimateRun, PRICING } from '../eval/lib/engines.mjs';
@@ -9,7 +9,8 @@ import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
 import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { extractTimeline } from './extractor.js';
-import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL } from './llm.js';
+import { scoreHeuristic } from './heuristic.js';
+import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels } from './llm.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -45,7 +46,7 @@ function defaultStrategy() {
   return {
     engine: 'offline', model: 'claude-opus-5-5', effort: 'high', memory: 'none',
     trials: 3, sampleMode: 'all', sampleN: 3, perturb: ['rename', 'shift', 'reid'],
-    judge: false, judgeModel: 'claude-opus-5-5', concurrency: 4, budget: '', baseline: '', runName: '', seed: 7,
+    judge: false, judgeModel: '', baseUrl: '', authHeader: '', authPrefix: '', concurrency: 4, budget: '', baseline: '', runName: '', seed: 7,
     scoringPrompt: null, judgePrompt: null,
     expectations: JSON.parse(JSON.stringify(S.defaults)),
   };
@@ -195,30 +196,89 @@ drop.addEventListener('drop', (e) => {
 
 function readAppSettings() { try { return JSON.parse(localStorage.getItem('oes.settings') || '{}'); } catch { return {}; } }
 
-function initKey() {
+const live = (engine = $('#engine').value) => engine !== 'offline';
+// whose key the key box holds: the scoring provider, or Claude for the judge when scoring offline
+const keyEngine = () => (live() ? $('#engine').value : 'anthropic');
+const pname = (engine = $('#engine').value) => (PROVIDERS[engine]?.label || engine).split(' (')[0];
+$('#engine').innerHTML = Object.entries(PROVIDERS).filter(([k]) => k !== 'offline').reduce((h, [k, v]) => `${h}<option value="${k}">${esc(v.label)} (live, paid)</option>`, '<option value="offline">Offline heuristic (free)</option>');
+
+/** The key and endpoint saved on the Scoring page for this provider (each provider keeps its own). */
+function savedProfile(engine) {
   const app = readAppSettings();
-  if (app.apiKey) { $('#apiKey').value = app.apiKey; $('#rememberKey').checked = true; $('#keyStatus').textContent = 'Using the key saved in this browser (shared with the Scoring page).'; }
+  if (app.provider === engine) return app;
+  if (engine === 'anthropic' && !app.provider && app.apiKey) return app;
+  return app.profiles?.[engine] || null;
+}
+/** Settings for one call, from the form. */
+function connection(model) {
+  const engine = keyEngine();
+  if (!live()) return { provider: 'anthropic', apiKey: $('#apiKey').value.trim(), model: model || $('#judgeModel').value.trim() || 'claude-opus-5-5' };
+  return { provider: engine, apiKey: $('#apiKey').value.trim(), model: model || $('#model').value.trim(), baseUrl: $('#baseUrl').value.trim(), authHeader: $('#authHeader').value.trim(), authPrefix: $('#authPrefix').value.trim() };
+}
+function initKey() {
+  const engine = keyEngine();
+  const prof = savedProfile(engine);
+  $('#apiKey').value = prof?.apiKey || '';
+  $('#rememberKey').checked = !!prof?.apiKey;
+  if (!live()) { $('#keyStatus').textContent = prof?.apiKey ? 'Using the Claude key saved in this browser (for the LLM judge).' : ''; return; }
+  if (prof && !S.strategy.baseUrl && prof.baseUrl) $('#baseUrl').value = prof.baseUrl;
+  if (prof && !S.strategy.authHeader && prof.authHeader) $('#authHeader').value = prof.authHeader;
+  if (prof && !S.strategy.authPrefix && prof.authPrefix) $('#authPrefix').value = prof.authPrefix;
+  $('#keyStatus').textContent = prof?.apiKey ? `Using the ${pname(engine)} key saved in this browser (shared with the Scoring page).` : '';
 }
 $('#rememberKey').addEventListener('change', persistKey);
 $('#apiKey').addEventListener('change', () => { persistKey(); updatePlan(); });
 $('#apiKey').addEventListener('input', () => updatePlan());
 function persistKey() {
+  const engine = keyEngine();
   const app = readAppSettings();
-  if ($('#rememberKey').checked) {
-    app.apiKey = $('#apiKey').value.trim();
-    if (!app.provider) app.provider = 'anthropic';
-  } else if (app.apiKey) app.apiKey = '';
+  const c = connection();
+  const fields = live() ? { apiKey: $('#rememberKey').checked ? c.apiKey : '', model: c.model, baseUrl: c.baseUrl, authHeader: c.authHeader, authPrefix: c.authPrefix } : { apiKey: $('#rememberKey').checked ? c.apiKey : '' };
+  if (!app.provider) app.provider = 'anthropic';
+  if (app.provider === engine) Object.assign(app, fields);
+  else app.profiles = { ...(app.profiles || {}), [engine]: { ...(app.profiles?.[engine] || {}), ...fields } };
+  app.providersVersion = 2;
   localStorage.setItem('oes.settings', JSON.stringify(app));
 }
+function keyProblem() {
+  const p = PROVIDERS[keyEngine()];
+  if (!$('#apiKey').value.trim() && !p.keyOptional) return 'Enter a key first.';
+  if (p.needsBaseUrl && !$('#baseUrl').value.trim()) return 'Enter the endpoint URL first.';
+  return '';
+}
 $('#testKey').addEventListener('click', async () => {
-  const key = $('#apiKey').value.trim();
-  if (!key) { $('#keyStatus').innerHTML = '<span class="err">Enter a key first.</span>'; return; }
+  const problem = keyProblem() || (live() && !$('#model').value.trim() && $('#engine').value !== 'azure' ? 'Choose a model first.' : '');
+  if (problem) { $('#keyStatus').innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
   $('#keyStatus').textContent = 'Testing…';
   try {
-    const r = await callModel({ provider: 'anthropic', apiKey: key, model: $('#model').value.trim() || 'claude-opus-5-5', maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
+    const r = await callModel({ ...connection(), maxTokens: 2048 }, { system: 'Reply with the single word OK.', messages: [{ role: 'user', content: 'ping' }], effort: 'low' });
     $('#keyStatus').innerHTML = `<span class="ok">✓ Connected to ${esc(r.model)}.</span>`;
   } catch (e) { $('#keyStatus').innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`; }
 });
+$('#loadModels').addEventListener('click', async () => {
+  if (!live()) return;
+  const problem = keyProblem();
+  if (problem) { $('#keyStatus').innerHTML = `<span class="err">${esc(problem)}</span>`; return; }
+  $('#keyStatus').textContent = 'Loading models…';
+  try {
+    const ids = await listModels(connection());
+    $('#models').innerHTML = ids.map((m) => `<option value="${esc(m)}"></option>`).join('');
+    if (!$('#model').value.trim() && ids.length) { $('#model').value = ids[0]; readStrategyForm(); updatePlan(); }
+    $('#keyStatus').innerHTML = `<span class="ok">✓ ${ids.length} models available: pick one in the Model box.</span>`;
+  } catch (e) { $('#keyStatus').innerHTML = `<span class="err">✗ Could not list models: ${esc(e.message)} You can still type the model id.</span>`; }
+});
+
+/** Model suggestions and field states for the chosen engine. */
+function syncEngineFields() {
+  const engine = $('#engine').value;
+  const p = PROVIDERS[engine];
+  $('#models').innerHTML = (p.models || []).map((m) => `<option value="${esc(m)}"></option>`).join('');
+  $('#endpointRow').hidden = !live(engine) || p.api === 'anthropic';
+  $('#baseOpt').textContent = p.needsBaseUrl ? `(required) ${p.baseUrlHint || ''}` : `(optional; default ${p.baseUrl || 'none'})`;
+  $('#baseUrl').placeholder = p.baseUrl || 'https://…';
+  $('#keyLabel').textContent = live(engine) ? `${pname(engine)} API key${p.keyOptional ? ' (optional)' : ''}` : 'API key';
+  $('#model').placeholder = p.models?.length ? '' : engine === 'azure' ? 'Optional: the deployment is in the URL' : 'Type the model id, or click Load models';
+}
 
 async function resolveMemory() {
   const m = S.strategy.memory;
@@ -237,7 +297,7 @@ async function resolveMemory() {
   S.memory = mem;
   const active = mem.filter((x) => x.status === 'active').length;
   S.memoryLabel = m === 'none' ? 'none' : `${label} (${active} active)`;
-  $('#memoryInfo').textContent = m === 'none' ? 'Scores with no learned rules or exemplars.' : `${active} active items. With Claude, all active items go in every scoring call, which adds input tokens.`;
+  $('#memoryInfo').textContent = m === 'none' ? 'Scores with no learned rules or exemplars.' : `${active} active items. With a live model, all active items go in every scoring call, which adds input tokens.`;
 }
 $('#memoryFile').addEventListener('change', async (e) => {
   const f = e.target.files[0];
@@ -250,7 +310,8 @@ $('#memoryFile').addEventListener('change', async (e) => {
 
 function bindStrategyForm() {
   const st = S.strategy;
-  $('#engine').value = st.engine; $('#model').value = st.model; $('#effort').value = st.effort; $('#memory').value = st.memory;
+  $('#engine').value = PROVIDERS[st.engine] ? st.engine : 'offline'; syncEngineFields(); $('#model').value = st.model;
+  $('#baseUrl').value = st.baseUrl || ''; $('#authHeader').value = st.authHeader || ''; $('#authPrefix').value = st.authPrefix || ''; $('#effort').value = st.effort; $('#memory').value = st.memory;
   $('#trials').value = st.trials; $('#sampleMode').value = st.sampleMode; $('#sampleN').value = st.sampleN;
   $('#threshold').value = st.expectations.decisionThreshold ?? 70;
   $$('input[name=perturb]').forEach((c) => { c.checked = st.perturb.includes(c.value); });
@@ -265,12 +326,13 @@ function bindStrategyForm() {
 
 function readStrategyForm() {
   const st = S.strategy;
-  st.engine = $('#engine').value; st.model = $('#model').value.trim() || 'claude-opus-5-5'; st.effort = $('#effort').value; st.memory = $('#memory').value;
+  st.engine = $('#engine').value; st.model = $('#model').value.trim();
+  st.baseUrl = $('#baseUrl').value.trim(); st.authHeader = $('#authHeader').value.trim(); st.authPrefix = $('#authPrefix').value.trim(); st.effort = $('#effort').value; st.memory = $('#memory').value;
   st.trials = Math.max(1, Math.min(10, Number($('#trials').value) || 1));
   st.sampleMode = $('#sampleMode').value; st.sampleN = Math.max(1, Number($('#sampleN').value) || 1);
   st.expectations.decisionThreshold = Math.max(1, Math.min(100, Number($('#threshold').value) || 70));
   st.perturb = $$('input[name=perturb]:checked').map((c) => c.value);
-  st.judge = $('#judge').checked; st.judgeModel = $('#judgeModel').value.trim() || st.model;
+  st.judge = $('#judge').checked; st.judgeModel = $('#judgeModel').value.trim();
   st.concurrency = Math.max(1, Math.min(16, Number($('#concurrency').value) || 1));
   st.budget = $('#budget').value; st.runName = $('#runName').value.trim(); st.seed = Number($('#seed').value) || 7;
   st.baseline = $('#baseline').value === '__upload' ? st.baseline : $('#baseline').value;
@@ -280,11 +342,21 @@ function readStrategyForm() {
 }
 
 function syncEnabled() {
-  const claude = $('#engine').value === 'anthropic';
-  $('#model').disabled = !claude; $('#effort').disabled = !claude;
-  $('#scoringPrompt').disabled = !claude;
+  const isLive = live();
+  $('#model').disabled = !isLive; $('#effort').disabled = $('#engine').value !== 'anthropic';
+  $('#scoringPrompt').disabled = !isLive;
+  // offline scoring with the LLM judge still needs a Claude key for the judge
+  const judgeOnly = !isLive && $('#judge').checked;
+  ['#apiKey', '#rememberKey', '#testKey'].forEach((sel) => { $(sel).disabled = !isLive && !judgeOnly; });
+  $('#loadModels').disabled = !isLive;
+  $('#keyLabel').textContent = isLive ? `${pname()} API key${PROVIDERS[$('#engine').value].keyOptional ? ' (optional)' : ''}` : judgeOnly ? 'Claude API key (for the LLM judge)' : 'API key (not needed offline)';
   $('#sampleN').disabled = $('#sampleMode').value === 'all';
   $('#judgeModel').disabled = !$('#judge').checked;
+  // the scorer is calibrated so a bad experience scores below 70 (the Good band starts there)
+  const th = Number($('#threshold').value) || 70;
+  const warn = $('#thresholdWarn');
+  warn.hidden = th === 70;
+  if (th !== 70) warn.textContent = `The scorer is calibrated so a bad experience scores below 70. At ${th}, ${th < 70 ? 'orders scoring ' + th + '–69 count as good, so real failures are missed' : 'orders scoring 70–' + (th - 1) + ' count as bad, so you get more false alarms'}. Use 70 unless you have a reason to change it.`;
 }
 
 $('#stepEngine').addEventListener('change', async (e) => {
@@ -292,15 +364,29 @@ $('#stepEngine').addEventListener('change', async (e) => {
     if (e.target.value === 'upload' && !S.uploadedMemory) $('#memoryFile').click();
   }
   if (['apiKey', 'rememberKey'].includes(e.target.id)) return;
+  if (e.target.id === 'engine') {
+    // a new provider: its own model list, endpoint and saved key
+    const engine = e.target.value;
+    const prof = live(engine) ? savedProfile(engine) : null;
+    syncEngineFields();
+    $('#baseUrl').value = prof?.baseUrl || ''; $('#authHeader').value = prof?.authHeader || ''; $('#authPrefix').value = prof?.authPrefix || '';
+    if (live(engine)) $('#model').value = prof?.model || PROVIDERS[engine].models[0] || '';
+    $('#judgeModel').value = '';
+    readStrategyForm();
+    initKey();
+  }
+  if (['baseUrl', 'authHeader', 'authPrefix', 'model'].includes(e.target.id) && $('#rememberKey').checked) persistKey();
   readStrategyForm(); syncEnabled();
   if (['memory', 'engine'].includes(e.target.id) || e.target.id === 'scoringPrompt') { await resolveMemory(); S.tokenProbe.tokens = null; }
   updatePlan();
 });
 $('#stepStrategy').addEventListener('change', (e) => {
   if (e.target.id === 'baseline' && e.target.value === '__upload') { $('#baselineFile').click(); return; }
-  readStrategyForm(); syncEnabled(); updatePlan();
+  readStrategyForm(); syncEnabled();
+  if (e.target.id === 'judge' && !live()) initKey();
+  updatePlan();
 });
-$('#stepStrategy').addEventListener('input', (e) => { if (['trials', 'sampleN', 'budget'].includes(e.target.id)) { readStrategyForm(); updatePlan(); } });
+$('#stepStrategy').addEventListener('input', (e) => { if (['trials', 'sampleN', 'budget'].includes(e.target.id)) { readStrategyForm(); updatePlan(); } if (e.target.id === 'threshold') syncEnabled(); });
 $('#resetScoringPrompt').addEventListener('click', () => { $('#scoringPrompt').value = DEFAULT_PROMPT; readStrategyForm(); S.tokenProbe.tokens = null; updatePlan(); });
 $('#resetJudgePrompt').addEventListener('click', () => { $('#judgePrompt').value = DEFAULT_JUDGE_SYSTEM; readStrategyForm(); });
 $('#baselineFile').addEventListener('change', async (e) => {
@@ -457,7 +543,8 @@ async function measureTokens(rows) {
   for (const r of probe) {
     try {
       const { history } = stripLeakage(await S.dataset.load(r));
-      total += prompt.length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline: extractTimeline(history), memory: active, previous: null, baseline: 80 }).length; n++;
+      const timeline = extractTimeline(history);
+      total += prompt.length + JSON.stringify(SCORE_TOOL).length + scoringUserMessage({ timeline, memory: active, previous: null, baseline: 80, reference: scoreHeuristic(timeline, active).events }).length; n++;
     } catch { /* skip unreadable */ }
   }
   return n ? Math.round(total / n / 3.2) : 3000;
@@ -468,21 +555,23 @@ async function updatePlan() {
   const seq = ++planSeq;
   const st = S.strategy;
   const rows = plannedRows();
-  const claude = st.engine === 'anthropic';
+  const claude = live(st.engine);
   const custom = activeCustom();
   const tokens = claude && rows.length ? await probeTokens(rows) : 3000;
   if (seq !== planSeq) return;
-  const est = estimateRun({ engine: st.engine, model: st.model, effort: st.effort, judgeModel: st.judgeModel, orders: rows.length, trials: st.trials, perturbCount: st.perturb.length, judge: st.judge, inputTokens: tokens, customKpis: custom.length });
+  const est = estimateRun({ engine: st.engine, model: st.model, effort: st.effort, judgeModel: st.judgeModel || st.model, orders: rows.length, trials: st.trials, perturbCount: st.perturb.length, judge: st.judge, inputTokens: tokens, customKpis: custom.length });
   const budget = Number(st.budget) > 0 ? Number(st.budget) : null;
-  const mins = est.paidCalls ? Math.ceil((est.paidCalls * (claude ? SECS_PER_CALL[st.effort] || 25 : 12)) / Math.max(1, st.concurrency) / 60) : null;
+  const mins = est.paidCalls ? Math.ceil((est.paidCalls * (claude ? (st.engine === 'anthropic' ? SECS_PER_CALL[st.effort] : 0) || 25 : 12)) / Math.max(1, st.concurrency) / 60) : null;
   const warn = [];
   if (!S.dataset) warn.push('Upload order histories in step 1.');
-  if (est.paidCalls && !$('#apiKey').value.trim()) warn.push('Add your Claude API key in step 2.');
+  if (est.paidCalls && !$('#apiKey').value.trim() && !PROVIDERS[st.engine]?.keyOptional) warn.push(`Add your ${pname(st.engine)} API key in step 2.`);
+  if (claude && PROVIDERS[st.engine]?.needsBaseUrl && !st.baseUrl) warn.push(`${pname(st.engine)} needs an endpoint URL in step 2.`);
+  if (claude && !st.model && st.engine !== 'azure') warn.push('Choose a model in step 2.');
   if (custom.length && !st.judge) warn.push('Custom KPIs are scored by the LLM judge: turn the judge on in step 3, or they will show as not measured.');
-  if (claude && !PRICING[st.model]) warn.push(`No list price known for ${st.model}; the cost estimate is $0.`);
+  if (claude && !PRICING[st.model]) warn.push(`No list price is known for ${st.model || 'this model'}, so the cost estimate shows $0 and a budget cap cannot stop the run. Check the price with ${pname(st.engine)}.`);
   $('#plan').innerHTML = `
     <div class="tile"><b>${rows.length.toLocaleString()}</b><span>orders (${esc(sampleSpec())})</span></div>
-    <div class="tile"><b>${est.scoringCalls.toLocaleString()}</b><span>${claude ? 'Claude scoring calls' : 'offline scores'} (${st.trials} run${st.trials > 1 ? 's' : ''} + ${st.perturb.length} edit${st.perturb.length === 1 ? '' : 's'} per order)</span></div>
+    <div class="tile"><b>${est.scoringCalls.toLocaleString()}</b><span>${claude ? `${esc(pname(st.engine))} scoring calls` : 'offline scores'} (${st.trials} run${st.trials > 1 ? 's' : ''} + ${st.perturb.length} edit${st.perturb.length === 1 ? '' : 's'} per order)</span></div>
     ${st.judge ? `<div class="tile"><b>${est.judgeCalls.toLocaleString()}</b><span>judge calls${custom.length ? ` · ${custom.length} custom KPI${custom.length > 1 ? 's' : ''}` : ''}</span></div>` : ''}
     ${claude ? `<div class="tile"><b>~${est.inputTokensPerCall.toLocaleString()}</b><span>input tokens per call (measured) · ~${est.outputTokensPerCall.toLocaleString()} output (assumed)</span></div>` : ''}
     <div class="tile money"><b>${est.paidCalls ? `~${money(est.totalUsd)}` : '$0'}</b><span>${est.paidCalls ? `estimate at list prices${budget ? ` · capped at ${money(budget)}` : ''}` : 'free: no API calls'}</span></div>
@@ -491,7 +580,7 @@ async function updatePlan() {
   const paid = est.paidCalls > 0;
   $('#confirmWrap').hidden = !paid;
   if (paid) {
-    const text = `I understand this run makes ${est.paidCalls.toLocaleString()} Claude API calls on my key and costs about ${money(est.totalUsd)} at list prices${budget ? ` (stops at ${money(budget)})` : ''}.`;
+    const text = `I understand this run makes ${est.paidCalls.toLocaleString()} ${pname(st.engine)} API calls on my key and costs ${PRICING[st.model] ? `about ${money(est.totalUsd)} at list prices` : 'an amount this page cannot estimate (no list price known)'}${budget ? ` (stops at ${money(budget)})` : ''}.`;
     if ($('#confirmText').textContent !== text) { $('#confirmText').textContent = text; $('#confirmPaid').checked = false; }
   }
   S.plan = { rows, est, paid };
@@ -515,14 +604,16 @@ async function startRun({ resume = false } = {}) {
   const { rows, paid } = S.plan;
   $('#runError').textContent = '';
   const key = $('#apiKey').value.trim();
-  if (paid && !key) { $('#runError').textContent = 'Add your Claude API key in step 2.'; return; }
+  if (paid && !key && !PROVIDERS[st.engine]?.keyOptional) { $('#runError').textContent = `Add your ${pname(st.engine)} API key in step 2.`; return; }
+  if (paid && PROVIDERS[st.engine]?.needsBaseUrl && !st.baseUrl) { $('#runError').textContent = `${pname(st.engine)} needs an endpoint URL in step 2.`; return; }
   if (paid && !$('#confirmPaid').checked) { $('#runError').textContent = 'Tick the cost confirmation above to start a paid run.'; return; }
   await resolveMemory();
   let engine;
   try {
-    engine = makeEngine({ engine: st.engine, model: st.model, effort: st.effort, apiKey: key, memory: S.memory, systemPrompt: st.engine === 'anthropic' ? st.scoringPrompt || undefined : undefined, maxTokens: 16000 });
+    engine = makeEngine({ engine: st.engine, model: st.model, effort: st.effort, apiKey: key, baseUrl: st.baseUrl, authHeader: st.authHeader, authPrefix: st.authPrefix, memory: S.memory, systemPrompt: live(st.engine) ? st.scoringPrompt || undefined : undefined, maxTokens: 16000 });
   } catch (e) { $('#runError').textContent = e.message; return; }
-  const judge = st.judge ? { settings: { provider: 'anthropic', apiKey: key, model: st.judgeModel, effort: 'medium', maxTokens: 8000 }, systemPrompt: st.judgePrompt || undefined, customKpis: activeCustom() } : null;
+  const judgeEngine = live(st.engine) ? st.engine : 'anthropic';
+  const judge = st.judge ? { settings: { provider: judgeEngine, apiKey: key, model: st.judgeModel || (live(st.engine) ? st.model : 'claude-opus-5-5'), baseUrl: live(st.engine) ? st.baseUrl : '', authHeader: st.authHeader, authPrefix: st.authPrefix, effort: 'medium', maxTokens: 8000 }, systemPrompt: st.judgePrompt || undefined, customKpis: activeCustom() } : null;
   const name = st.runName || `${st.engine === 'offline' ? 'offline' : st.model}-${new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '')}`;
 
   S.running = true; S.cancel = false;
@@ -685,8 +776,8 @@ $('#importRun').addEventListener('change', async (e) => {
     return;
   }
   S.strategy = loadStrategy();
-  initKey();
   bindStrategyForm();
+  initKey();
   await resolveMemory();
   await renderHistory();
   updatePlan();

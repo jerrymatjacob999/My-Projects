@@ -47,29 +47,45 @@
   <dialog id="settingsDlg" class="dialog">
     <form method="dialog" id="settingsForm">
       <h2>Scoring engine</h2>
-      <p class="muted">Claude reads the order history and scores each event live, using memory learned from gated feedback. Paste your Anthropic API key (console.anthropic.com → API keys). The offline heuristic is only a fallback for when no key is set.</p>
+      <p class="muted">A live model reads the order history and scores each event, using memory learned from gated feedback. Choose Claude or any other provider you have a key for, including a company AI gateway that speaks the OpenAI-compatible API. The offline heuristic is only a fallback for when no key is set.</p>
       <label>Provider
         <select name="provider" id="sProvider"></select>
       </label>
-      <label>Model
-        <input name="model" id="sModel" list="modelList" autocomplete="off" />
-        <datalist id="modelList"></datalist>
-      </label>
       <label>API key
         <input name="apiKey" id="sKey" type="password" autocomplete="off" placeholder="Stored only in this browser (localStorage)" />
+        <span class="field-hint" id="keyHint"></span>
       </label>
+      <label id="baseWrap">Endpoint URL <span class="muted" id="baseOpt">(optional)</span>
+        <input name="baseUrl" id="sBase" autocomplete="off" />
+        <span class="field-hint" id="baseHint"></span>
+      </label>
+      <label>Model
+        <span class="with-btn">
+          <input name="model" id="sModel" list="modelList" autocomplete="off" />
+          <button type="button" class="btn ghost small" id="loadModelsBtn">Load models</button>
+        </span>
+        <datalist id="modelList"></datalist>
+      </label>
+      <details id="authBox" class="auth-box">
+        <summary>Authentication header <span class="muted">(only if your provider or gateway needs a different one)</span></summary>
+        <div class="row2">
+          <label>Header name
+            <input name="authHeader" id="sAuthHeader" autocomplete="off" placeholder="Authorization" />
+          </label>
+          <label>Value prefix <span class="muted">("none" for the bare key)</span>
+            <input name="authPrefix" id="sAuthPrefix" autocomplete="off" placeholder="Bearer" />
+          </label>
+        </div>
+      </details>
       <div class="row2">
-        <label>Effort <span class="muted">(how hard Claude thinks)</span>
+        <label>Effort <span class="muted" id="effortNote">(how hard Claude thinks)</span>
           <select name="effort" id="sEffort"></select>
         </label>
         <label>Max output tokens
           <input name="maxTokens" id="sMax" type="number" min="1024" step="any" />
         </label>
       </div>
-      <label>Base URL <span class="muted">(optional; for OpenAI-compatible use e.g. https://api.groq.com/openai/v1)</span>
-        <input name="baseUrl" id="sBase" autocomplete="off" />
-      </label>
-      <p class="hint">The key is sent straight from your browser to the provider you choose. It is never sent to GitHub or committed to the repo.</p>
+      <p class="hint">The key is sent straight from your browser to the provider you choose. It is never sent to GitHub or committed to the repo. Passenger names, e-mails, order and ticket numbers are replaced with placeholders before any order is sent.</p>
       <div id="testResult" class="muted"></div>
       <div class="dialog-actions">
         <button type="button" class="btn ghost" id="testBtn">Test connection</button>

@@ -32,7 +32,9 @@ export function renamePassengers(history, rand) {
   const mapping = new Map();
   const given = [...collect(history, ['givenName'])];
   const sur = [...collect(history, ['surname', 'surnameEnglish'])];
-  given.forEach((g, i) => mapping.set(g, GIVEN[(i + Math.floor(rand() * GIVEN.length)) % GIVEN.length]));
+  // distinct new names: two passengers must never end up sharing a name
+  const g0 = Math.floor(rand() * GIVEN.length);
+  given.forEach((g, i) => mapping.set(g, GIVEN[(g0 + i) % GIVEN.length]));
   const s0 = Math.floor(rand() * SUR.length);
   sur.forEach((s, i) => mapping.set(s, SUR[(s0 + i) % SUR.length]));
   for (const k of [...mapping.keys()]) if (mapping.get(k) === k) mapping.delete(k);
