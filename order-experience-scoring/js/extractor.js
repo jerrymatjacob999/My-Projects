@@ -2,7 +2,7 @@
 // event timeline. Deterministic: the same input always gives the same events. Both the frontier
 // model and the offline engine score these events, so every score is anchored to real fields.
 
-import { getVersions, mergeInto, clone, evPath, minutesBetween, fmtDuration, money } from './util.js';
+import { getVersions, mergeInto, clone, evPath, minutesBetween, fmtDuration, money, resolvePath } from './util.js';
 
 export const EVENT_TYPES = {
   BOOKING_CREATED: { label: 'Booking created', category: 'lifecycle' },
@@ -36,10 +36,33 @@ export const EVENT_TYPES = {
   ANCILLARIES_FULFILLED: { label: 'Ancillaries fulfilled', category: 'service' },
   CASE_CLOSED: { label: 'Case closed', category: 'admin' },
   NOTE: { label: 'Order note added', category: 'admin' },
+  // order operations and integrity: read from the order's operational records (payments, tickets,
+  // boarding, partner messages, notifications, servicing cases, exceptions, transactions, …)
+  PAYMENT_FAILED: { label: 'Payment failed', category: 'commercial' },
+  DUPLICATE_CHARGE: { label: 'Charged twice', category: 'commercial' },
+  DENIED_BOARDING: { label: 'Denied boarding', category: 'disruption' },
+  CABIN_DOWNGRADE: { label: 'Downgraded to a lower cabin', category: 'disruption' },
+  EQUIPMENT_CHANGE: { label: 'Aircraft or operating carrier changed', category: 'disruption' },
+  FARE_CONDITIONS_WORSENED: { label: 'Fare conditions worsened', category: 'commercial' },
+  NO_ALTERNATIVE_OFFERED: { label: 'No alternative offered after cancellation', category: 'disruption' },
+  TICKET_NOT_REISSUED: { label: 'Ticket not reissued for the new flight', category: 'integrity' },
+  TRANSACTION_STUCK: { label: 'Order change left half done', category: 'integrity' },
+  PARTNER_UNRESOLVED: { label: 'Partner carrier message unresolved', category: 'integrity' },
+  ORPHANED_SERVICE: { label: 'Service not attached to a flight on this order', category: 'integrity' },
+  CASE_UNWORKED: { label: 'Work item left unassigned', category: 'integrity' },
+  COMMITMENT_MISSED: { label: 'Promise to the customer missed', category: 'customer_effort' },
+  NOTIFICATION_FAILED: { label: 'Customer not reached', category: 'customer_effort' },
+  INFORMATION_INCONSISTENT: { label: 'Channels showed different information', category: 'customer_effort' },
+  COMPENSATION_UNASSESSED: { label: 'Compensation owed but not assessed', category: 'disruption' },
+  SERVICE_UNFULFILLABLE: { label: 'Service sold but not delivered', category: 'integrity' },
+  COMPENSATION_DUPLICATE: { label: 'Compensation paid twice', category: 'integrity' },
+  DOCUMENT_CHECK_OUTDATED: { label: 'Travel documents not rechecked for the new route', category: 'integrity' },
   OTHER_CHANGE: { label: 'Other order change', category: 'admin' },
 };
 
-const DISRUPTIVE = new Set(['FLIGHT_DELAY', 'SCHEDULE_CHANGE', 'FLIGHT_CANCELLED', 'MISSED_CONNECTION', 'SEGMENT_CANCELLED', 'ANCILLARY_FAILED', 'DISRUPTION_WAIVER', 'CARE_MISSING', 'REFUND_OVERDUE']);
+const DISRUPTIVE = new Set(['FLIGHT_DELAY', 'SCHEDULE_CHANGE', 'FLIGHT_CANCELLED', 'MISSED_CONNECTION', 'SEGMENT_CANCELLED', 'ANCILLARY_FAILED', 'DISRUPTION_WAIVER', 'CARE_MISSING', 'REFUND_OVERDUE', 'DENIED_BOARDING', 'CABIN_DOWNGRADE']);
+// operational record lists on the order (entity arrays merged by entityId)
+const RECORD_LISTS = ['paymentFunctions', 'tickets', 'boardingStatuses', 'partnerMessages', 'notifications', 'servicingCases', 'exceptions', 'transactions', 'documentChecks', 'channelViews', 'connections'];
 
 // ---------- order helpers ----------
 const products = (o) => o?.products || [];
@@ -58,10 +81,44 @@ function flightLabel(p) {
   const route = cs?.dep?.locationCode && cs?.arrival?.locationCode ? ` ${cs.dep.locationCode}-${cs.arrival.locationCode}` : '';
   return `${num}${route}`;
 }
+const words = (s) => String(s ?? '').toLowerCase().replace(/_/g, ' ');
 const flightNumber = (p) => p?.productAttributes?.productSpecificAttributes?.marketingCarrierInfo?.marketingCarrierNumberText;
 const depTime = (p) => p?.productAttributes?.categorySpecificAttributes?.dep?.scheduledDateTime;
 const arrTime = (p) => p?.productAttributes?.categorySpecificAttributes?.arrival?.scheduledDateTime;
 const daysBetween = (a, b) => (a && b ? Math.round(minutesBetween(a, b) / 1440) : null);
+
+// local date and hour as written in the timestamp (its own UTC offset), for overnight and unsociable times
+// Production orders write times in UTC with the airport's offset in a separate timeZone ("GMT+05:30");
+// shift such a time to that offset so its date and hour are local (same instant).
+function localTime(iso, tz) {
+  const m = /GMT([+-])(\d{1,2}):?(\d{2})?/.exec(tz || '');
+  if (!iso || !m || !/(Z|[+-]00:?00)$/.test(iso)) return iso;
+  const sign = m[1] === '-' ? -1 : 1;
+  const off = sign * (Number(m[2]) * 60 + Number(m[3] || 0));
+  const hh = String(m[2]).padStart(2, '0'), mm = m[3] || '00';
+  return new Date(Date.parse(iso) + off * 60000).toISOString().slice(0, 19) + `${m[1]}${hh}:${mm}`;
+}
+const depLocal = (p) => localTime(depTime(p), p?.productAttributes?.categorySpecificAttributes?.dep?.timeZone);
+const localParts = (t) => { const m = String(t || '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/); return m ? { date: m[1], hour: Number(m[2]) } : null; };
+/** The wait for the new flight runs through the night: it leaves on a later local day, 6+ hours after the original. */
+function overnightWait(oldDep, newDep) {
+  const a = localParts(oldDep), b = localParts(newDep);
+  return !!(a && b && b.date > a.date && minutesBetween(oldDep, newDep) >= 6 * 60);
+}
+const unsociableHour = (t) => { const p = localParts(t); return !!p && (p.hour < 6 || p.hour >= 23); };
+// how much a booked service matters when it is lost: special assistance, then dietary meals, then paid extras
+const ASSISTANCE = /^(WCH[RSCP]|MAAS|BLND|DEAF|DPNA|MEDA|UMNR|STCR|OXYG|POXY|SPECIAL_ASSISTANCE|WHEELCHAIR)$/;
+function serviceKind(p, si) {
+  const code = String(p?.productSubType || '');
+  if (ASSISTANCE.test(code) || /ASSIST|WHEELCHAIR/.test(code)) return 'assistance';
+  if (p?.productCategory === 'SSR' && /ML$/.test(code)) return 'meal';
+  const ent = p?.attributeExtensions?.entitlementSource;
+  if (ent === 'PAID' || (si?.price?.amount || 0) > 0) return 'paid';
+  if (ent === 'FARE' || ent === 'LOYALTY' || ent === 'INCLUDED') return 'included';
+  return 'standard';
+}
+const KIND_RANK = { assistance: 4, meal: 3, paid: 2, standard: 1, included: 0 };
+const worstKind = (kinds) => kinds.reduce((w, k) => (KIND_RANK[k] > KIND_RANK[w] ? k : w), kinds[0] || 'standard');
 
 function paxName(o, id) {
   const i = (o?.individuals || []).find((x) => x.entityId === id);
@@ -94,7 +151,7 @@ export function extractTimeline(history) {
   const snapshots = {};
   // cancelled: flight products the carrier cancelled (id -> {version, dep, arr}); reportedLost: service items
   // already reported as not carried over, so a later version does not report them again.
-  const ctx = { disruptionSeen: false, callCount: 0, firstDisruptionAt: null, cancelled: new Map(), reportedLost: new Set(), siSeen: new Map() };
+  const ctx = { disruptionSeen: false, callCount: 0, firstDisruptionAt: null, cancelled: new Map(), reportedLost: new Set(), siSeen: new Map(), seen: new Map(), ticketed: false, checkedIn: new Set() };
 
   for (const group of versions) {
     const v = group.orderVersionNumber;
@@ -105,9 +162,12 @@ export function extractTimeline(history) {
       const notes = patch.orderNotes || [];
       ctx.oldPatch = op?.old?.order || {};
       const events = op.changeTypeCode === 'CREATE' ? createEvents(v, patch) : modifyEvents(v, patch, before, ctx, notes);
+      events.push(...recordEvents(v, patch, before, ctx), ...flagEvents(v, patch, before, ctx, events, notes));
       mergeInto(state, patch);
       postProcess(v, patch, before, state, events, ctx, notes);
       for (const { oi, si } of serviceItems(patch)) ctx.siSeen.set(`${oi.entityId}/${si.entityId}`, v);
+      for (const list of RECORD_LISTS) for (const r of patch[list] || []) ctx.seen.set(`${list}/${r.entityId}`, v);
+      if (patch.attributeExtensions && ('processingState' in patch.attributeExtensions || 'lock' in patch.attributeExtensions)) ctx.seen.set('orderState', v);
 
       for (const e of events) {
         e.version = v;
@@ -125,6 +185,29 @@ export function extractTimeline(history) {
       out.push(...events);
     }
     snapshots[v] = clone(state);
+  }
+  // a rebooking is judged with the cancellation it answers: how much notice, and whether care was given
+  const careGiven = out.some((e) => e.type === 'CARE_PROVIDED');
+  for (const e of out.filter((x) => x.type === 'REBOOKED' && x.facts?.afterCancellation)) {
+    const cancel = out.filter((x) => x.type === 'FLIGHT_CANCELLED' && x.version <= e.version).pop();
+    Object.assign(e.facts, { cancelNoticeHours: cancel?.facts?.noticeHours ?? null, careProvided: careGiven });
+  }
+  const lastV = versions.length ? versions[versions.length - 1].orderVersionNumber : 1;
+  // the latest version whose change actually carries a field, for evidence read off the final state
+  ctx.whereIs = (rel) => {
+    for (let i = versions.length - 1; i >= 0; i--) { const vv = versions[i].orderVersionNumber; if (resolvePath(history, evPath(vv, 'new', rel)).ok) return vv; }
+    return lastV;
+  };
+  const retrievedAt = versions.length ? versions[versions.length - 1].changeOperation?.[0]?.new?.order?.lastModifiedInfo?.dateTime : null;
+  for (const e of retrievalChecks(state, out, ctx, lastV, retrievedAt)) {
+    if (out.some((x) => x.type === e.type)) continue; // already reported when it happened
+    e.version = e.version ?? lastV;
+    e.timestamp = e.timestamp || retrievedAt;
+    e.changeType = 'RETRIEVAL';
+    e.category = EVENT_TYPES[e.type]?.category || 'admin';
+    e.title = e.title || EVENT_TYPES[e.type]?.label || e.type;
+    e.context = { disruptionBefore: ctx.disruptionSeen };
+    out.push(e);
   }
   out.forEach((e, i) => { e.id = `v${e.version}-e${i + 1}`; });
   return { orderId: history.orderId || state.orderId, events: out, finalState: state, snapshots, profile: profileOf(state, versions) };
@@ -197,7 +280,7 @@ function modifyEvents(v, patch, before, ctx, notes) {
     const ext = p.attributeExtensions || {};
     const base = `products[#${p.entityId}]`;
     if (ext.delayInd || ext.scheduleChangeInd) {
-      const mins = ext.delayMinutes ?? (depTime(p) && depTime(prev) ? minutesBetween(depTime(prev), depTime(p)) : null);
+      const mins = ext.delayMinutes ?? ext.timeChangeMinutes ?? (depTime(p) && depTime(prev) ? minutesBetween(depTime(prev), depTime(p)) : null);
       const dep = depTime(prev);
       const leadMin = dep && patch.lastModifiedInfo?.dateTime ? minutesBetween(patch.lastModifiedInfo.dateTime, dep) : null;
       const type = ext.delayInd ? 'FLIGHT_DELAY' : 'SCHEDULE_CHANGE';
@@ -220,7 +303,7 @@ function modifyEvents(v, patch, before, ctx, notes) {
       const dep = depTime(prev);
       const ts = patch.lastModifiedInfo?.dateTime;
       const noticeHours = typeof ext.cancellationNoticeHours === 'number' ? ext.cancellationNoticeHours : dep && ts ? Math.round(minutesBetween(ts, dep) / 60) : null;
-      ctx.cancelled.set(p.entityId, { version: v, dep, arr: arrTime(prev) });
+      ctx.cancelled.set(p.entityId, { version: v, dep, depLocal: depLocal(prev), arr: arrTime(prev) });
       events.push(attachNotes({
         type: 'FLIGHT_CANCELLED',
         description: `${flightLabel(prev)} was cancelled by the carrier${ext.cancellationReasonCode ? ` (${ext.cancellationReasonCode.toLowerCase().replace(/_/g, ' ')})` : ''}${noticeHours != null ? `, ${fmtDuration(noticeHours * 60)} before departure` : ''}.`,
@@ -248,6 +331,19 @@ function modifyEvents(v, patch, before, ctx, notes) {
         description: `Disruption waiver ${ext.waiverReferenceCode || ''} applied to ${flightLabel(prev)} (${(ext.waiverReasonCode || 'disruption').toLowerCase().replace(/_/g, ' ')}), valid ${ext.waiverValidFrom || '?'} to ${ext.waiverValidTo || '?'}.`,
         facts: { flight: flightLabel(prev), waiverReference: ext.waiverReferenceCode, reason: ext.waiverReasonCode, validFrom: ext.waiverValidFrom, validTo: ext.waiverValidTo },
         evidence: [{ path: evPath(v, 'new', `${base}.attributeExtensions.waiverReferenceCode`), value: ext.waiverReferenceCode, label: 'Waiver reference' }, { path: evPath(v, 'new', `${base}.attributeExtensions.waiverReasonCode`), value: ext.waiverReasonCode, label: 'Reason' }],
+      }));
+      handledProducts.add(p.entityId);
+      continue;
+    }
+    if (ext.equipmentChangeInd || ext.operatingCarrierChangeInd) {
+      events.push(attachNotes({
+        type: 'EQUIPMENT_CHANGE',
+        description: `${flightLabel(prev)}: ${[ext.equipmentChangeInd ? `aircraft changed${ext.previousAircraftCode ? ` from ${ext.previousAircraftCode}` : ''}${ext.aircraftCode ? ` to ${ext.aircraftCode}` : ''}` : '', ext.operatingCarrierChangeInd ? `now operated by ${ext.operatingCarrier || 'another carrier'}${ext.previousOperatingCarrier ? ` instead of ${ext.previousOperatingCarrier}` : ''}` : ''].filter(Boolean).join('; ')}.`,
+        facts: { flight: flightLabel(prev), equipment: !!ext.equipmentChangeInd, previousAircraft: ext.previousAircraftCode ?? null, aircraft: ext.aircraftCode ?? null, carrier: !!ext.operatingCarrierChangeInd, previousCarrier: ext.previousOperatingCarrier ?? null, newCarrier: ext.operatingCarrier ?? null },
+        evidence: [
+          ...(ext.equipmentChangeInd ? [{ path: evPath(v, 'new', `${base}.attributeExtensions.aircraftCode`), value: ext.aircraftCode, label: 'Aircraft' }] : []),
+          ...(ext.operatingCarrierChangeInd ? [{ path: evPath(v, 'new', `${base}.attributeExtensions.operatingCarrierChangeInd`), value: true, label: 'Operating carrier changed' }] : []),
+        ].filter((x) => x.value !== undefined),
       }));
       handledProducts.add(p.entityId);
       continue;
@@ -308,14 +404,18 @@ function modifyEvents(v, patch, before, ctx, notes) {
           f.segments.push(flightLabel(p));
           f.rerouted = true;
           if (arrTime(p) && cancelledOld.arr) f.arrivalDelayMinutes = Math.max(f.arrivalDelayMinutes ?? -Infinity, minutesBetween(cancelledOld.arr, arrTime(p)));
-          f.overnight = f.overnight || !!segExt.overnightRebookInd;
-          f.unsociable = f.unsociable || !!segExt.unsociableHourInd;
+          f.overnight = f.overnight || !!segExt.overnightRebookInd || (!f.customerChose && overnightWait(cancelledOld.depLocal || cancelledOld.dep, depLocal(p)));
+          f.unsociable = f.unsociable || !!segExt.unsociableHourInd || (!f.customerChose && unsociableHour(depLocal(p)));
           existing.description = `${existing.facts.passengersText} rerouted from cancelled ${f.from} via ${f.segments.join(' + ')}${f.arrivalDelayMinutes != null ? `, arriving ${fmtDuration(f.arrivalDelayMinutes)} later than planned` : ''}.`;
           if (segEv.value !== undefined) existing.evidence.push(segEv);
           continue;
         }
         const arrivalDelayMinutes = arrTime(p) && cancelledOld.arr ? minutesBetween(cancelledOld.arr, arrTime(p)) : null;
         const passengersText = paxList.length ? paxList.join(' & ') : 'Passengers';
+        // a new date the customer picked is not a wait the airline imposed
+        const customerChose = /customer('s)? request|at the customer|\b(customers?|passengers?) (had )?(requested|asked|chose)\b/i.test(nt);
+        const overnight = !customerChose && (!!segExt.overnightRebookInd || overnightWait(depLocal(old), depLocal(p)));
+        const unsociable = !customerChose && (!!segExt.unsociableHourInd || unsociableHour(depLocal(p)));
         const sameUpdate = cancelledOld.version === v;
         const e = attachNotes({
           type: 'REBOOKED',
@@ -323,13 +423,14 @@ function modifyEvents(v, patch, before, ctx, notes) {
           facts: {
             from: flightLabel(old), to: flightLabel(p), segments: [flightLabel(p)], newDeparture: depTime(p), oldDeparture: depTime(old),
             voluntary: false, underWaiver: !!ctx.waiverSeen, followsDisruption: true, afterCancellation: true, sameUpdate,
-            rerouted: !!segExt.involuntaryRerouteInd, arrivalDelayMinutes, overnight: !!segExt.overnightRebookInd, unsociable: !!segExt.unsociableHourInd, passengersText,
+            rerouted: !!segExt.involuntaryRerouteInd, arrivalDelayMinutes, overnight, unsociable, customerChose, passengersText,
           },
           evidence: [
             segEv,
             { path: evPath(v, 'new', `${base}.productRelationships[${relIdx}].relationshipType`), value: 'REPLACES', label: `Replaces product ${old.entityId}` },
             ...(segExt.overnightRebookInd !== undefined ? [{ path: evPath(v, 'new', `${base}.attributeExtensions.overnightRebookInd`), value: segExt.overnightRebookInd, label: 'Overnight rebooking' }] : []),
             ...(segExt.unsociableHourInd !== undefined ? [{ path: evPath(v, 'new', `${base}.attributeExtensions.unsociableHourInd`), value: segExt.unsociableHourInd, label: 'Unsociable hour' }] : []),
+            ...((overnight && segExt.overnightRebookInd === undefined) || (unsociable && segExt.unsociableHourInd === undefined) ? [{ path: evPath(v, 'new', `${base}.productAttributes.categorySpecificAttributes.dep.scheduledDateTime`), value: depTime(p), label: 'New departure (local time)' }] : []),
           ].filter((x) => x.value !== undefined),
         });
         events.push(e);
@@ -398,11 +499,11 @@ function modifyEvents(v, patch, before, ctx, notes) {
       } else {
         const type = sub === 'TRAVEL_CREDIT' || /VOUCHER|CREDIT/.test(sub) && !/MEAL/.test(sub) ? 'GOODWILL_VOUCHER' : sub === 'MEAL_VOUCHER' ? 'MEAL_VOUCHER' : 'COMPENSATION';
         const exts = items.map(({ si }) => si.attributeExtensions || {});
-        const amt = exts[0]?.voucherAmount ? money(exts[0].voucherAmount) : null;
+        const amt = exts[0]?.voucherAmount || exts[0]?.compensationAmount ? money(exts[0].voucherAmount || exts[0].compensationAmount) : null;
         events.push(attachNotes({
           type,
           description: `${desc || sub} issued to ${paxList.join(' & ') || 'passengers'}${amt ? ` — ${amt} each` : ''}${exts[0]?.expiryDate ? `, valid until ${exts[0].expiryDate}` : ''}${exts[0]?.redemptionStatus ? ` (${exts[0].redemptionStatus.toLowerCase()})` : ''}.`,
-          facts: { subType: sub, reason: p.productAttributes?.categorySpecificAttributes?.compensationReasonCode, recipients: paxList.length, amountEach: exts[0]?.voucherAmount?.amount ?? null, currency: exts[0]?.voucherAmount?.currencyCode ?? null, expiry: exts[0]?.expiryDate ?? null, codes: exts.map((x) => x.voucherCode).filter(Boolean), valid: exts.every((x) => x.isValidInd !== false) },
+          facts: { subType: sub, reason: p.productAttributes?.categorySpecificAttributes?.compensationReasonCode, recipients: paxList.length, amountEach: (exts[0]?.voucherAmount || exts[0]?.compensationAmount)?.amount ?? null, currency: (exts[0]?.voucherAmount || exts[0]?.compensationAmount)?.currencyCode ?? null, eventReference: exts[0]?.eventReference ?? null, expiry: exts[0]?.expiryDate ?? null, codes: exts.map((x) => x.voucherCode).filter(Boolean), valid: exts.every((x) => x.isValidInd !== false) },
           evidence: [{ path: evPath(v, 'new', `${base}.productSubType`), value: sub, label: 'Compensation type' }, ...siEv('voucherCode', 'Voucher code'), ...siEv('voucherAmount', 'Amount')],
         }));
       }
@@ -489,7 +590,8 @@ function modifyEvents(v, patch, before, ctx, notes) {
     }));
   }
   if (ancFailed.length) {
-    events.push(attachNotes({ type: 'ANCILLARY_FAILED', description: `${ancFailed.length} paid ancillary service(s) not delivered (${ancFailed.map((x) => x.prod?.productSubType).join(', ')}).`, facts: { count: ancFailed.length }, evidence: ancFailed.map(({ oi, si }) => ({ path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].serviceStatus`), value: si.serviceStatus })) }));
+    const kinds = ancFailed.map(({ oi, si, prod }) => serviceKind(prod, findServiceItem(before, oi.entityId, si.entityId) || si));
+    events.push(attachNotes({ type: 'ANCILLARY_FAILED', description: `${ancFailed.length} booked service(s) not delivered (${ancFailed.map((x) => x.prod?.productSubType).join(', ')}).`, facts: { count: ancFailed.length, kinds, worst: worstKind(kinds) }, evidence: ancFailed.map(({ oi, si }) => ({ path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].serviceStatus`), value: si.serviceStatus })) }));
   }
   if (transferred.length) {
     const names = [...new Set(transferred.map(({ prod }) => serviceLabel(prod)))];
@@ -508,7 +610,7 @@ function modifyEvents(v, patch, before, ctx, notes) {
       type: 'ANCILLARY_FAILED',
       title: 'Booked service left unconfirmed',
       description: `${unconfirmed.length} booked service(s) dropped back to unconfirmed (${names.join(', ')})${unconfirmed.some(({ si }) => si.attributeExtensions?.handlingAgentAckInd === false) ? '; the handling agent never acknowledged it' : ''}.`,
-      facts: { count: unconfirmed.length, unconfirmed: true, services: names },
+      facts: { count: unconfirmed.length, unconfirmed: true, services: names, kinds: unconfirmed.map(({ prod, si }) => serviceKind(prod, si)), worst: worstKind(unconfirmed.map(({ prod, si }) => serviceKind(prod, si))) },
       evidence: unconfirmed.map(({ oi, si }) => ({ path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].serviceStatus`), value: si.serviceStatus, label: 'Service status' })),
     }));
   }
@@ -520,6 +622,26 @@ function modifyEvents(v, patch, before, ctx, notes) {
       facts: { refunds: overdue.length, committedBy: x.committedByDate ?? null, daysElapsed: x.businessDaysElapsed ?? null },
       evidence: overdue.map(({ oi, si }) => ({ path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].attributeExtensions.refundWithinQuotedTimelineInd`), value: false, label: 'Within quoted timeline' })),
     }));
+  }
+
+  // ---- fare conditions and cabin (an order item's attributeExtensions.fareConditions) ----
+  const CABIN_RANK = { FIRST: 4, BUSINESS: 3, PREMIUM_ECONOMY: 2, PREMIUM: 2, ECONOMY: 1 };
+  for (const oi of patch.orderItems || []) {
+    const fc = oi.attributeExtensions?.fareConditions;
+    const prevOi = (before.orderItems || []).find((x) => x.entityId === oi.entityId);
+    const pf = prevOi?.attributeExtensions?.fareConditions;
+    if (!fc || !pf || oi.attributeExtensions?.changeOriginCode === 'VOLUNTARY') continue;
+    const who = [...new Set((prevOi.serviceItems || []).map((si) => relIds(si, 'INDIVIDUAL')[0]).filter((x) => x != null))].map((id) => paxName(before, id)).join(' & ') || 'the passenger';
+    const ev = [{ path: evPath(v, 'new', `orderItems[#${oi.entityId}].attributeExtensions.fareConditions`), value: JSON.stringify(fc), label: 'Fare conditions now' }];
+    if (CABIN_RANK[pf.cabin] && CABIN_RANK[fc.cabin] && CABIN_RANK[fc.cabin] < CABIN_RANK[pf.cabin]) {
+      events.push(attachNotes({ type: 'CABIN_DOWNGRADE', description: `${who} moved from ${words(pf.cabin)} to ${words(fc.cabin)}${fc.seat && fc.seat !== pf.seat ? ` (seat ${pf.seat || '?'} to ${fc.seat})` : ''} by the airline.`, facts: { from: pf.cabin, to: fc.cabin, steps: CABIN_RANK[pf.cabin] - CABIN_RANK[fc.cabin], brand: fc.fareBrand }, evidence: ev }));
+      continue;
+    }
+    const worse = [];
+    if (pf.refundableInd === true && fc.refundableInd === false) worse.push('no longer refundable');
+    if (typeof fc.changeFeeAmount === 'number' && fc.changeFeeAmount > (pf.changeFeeAmount ?? 0)) worse.push(`change fee ${pf.changeFeeAmount ?? 0} to ${fc.changeFeeAmount}`);
+    if (typeof fc.baggagePieces === 'number' && typeof pf.baggagePieces === 'number' && fc.baggagePieces < pf.baggagePieces) worse.push(`bag allowance ${pf.baggagePieces} to ${fc.baggagePieces}`);
+    if (worse.length) events.push(attachNotes({ type: 'FARE_CONDITIONS_WORSENED', description: `${who}'s fare changed${pf.fareBrand !== fc.fareBrand ? ` from ${pf.fareBrand || '?'} to ${fc.fareBrand || '?'}` : ''} without their choice: ${worse.join(', ')}.`, facts: { changes: worse, count: worse.length, fromBrand: pf.fareBrand ?? null, toBrand: fc.fareBrand ?? null }, evidence: ev }));
   }
 
   // ---- balances ----
@@ -567,7 +689,7 @@ function modifyEvents(v, patch, before, ctx, notes) {
         callIndex: ctx.callCount,
         negativeSentiment: /frustrat|angry|upset|complain|unhappy|disappoint|annoy|furious/i.test(text),
         positiveSentiment: /thank|satisf|happy|appreciat|pleased/i.test(text),
-        chasing: /check(ing)? on|status|again|follow(ing)?[- ]up|chase|still waiting|no update/i.test(text),
+        chasing: /check(ing)? on|status|again|follow(ing)?[- ]up|chas(e|ing)|still waiting|no update|no reference to (?:the )?previous|restarted|contact #[2-9]/i.test(text),
         disruptionContext: ctx.disruptionSeen || ctx.waiverSeen || /delay|cancel|missed|disrupt|refund|compensat/i.test(text),
         initiatedChange: events.some((e) => e !== undefined && ['REBOOKED', 'ANCILLARY_ADDED', 'ORDER_CANCELLED', 'CONTACT_UPDATED'].includes(e.type)),
         agent: n.userId,
@@ -598,7 +720,7 @@ function postProcess(v, patch, before, state, events, ctx, notes) {
         type: 'ANCILLARY_FAILED',
         title: 'Booked service not carried over',
         description: `${lost.length} booked service(s) left behind on the cancelled flight and not set up on the new one (${[...new Set(names)].join(', ')}).`,
-        facts: { count: lost.length, lostInRebooking: true, services: [...new Set(names)], specialAssistance: lost.some(({ si }) => productById(state, relIds(si, 'PRODUCT')[0])?.productCategory === 'SSR') },
+        facts: { count: lost.length, lostInRebooking: true, services: [...new Set(names)], specialAssistance: lost.some(({ si }) => productById(state, relIds(si, 'PRODUCT')[0])?.productCategory === 'SSR'), kinds: lost.map(({ si }) => serviceKind(productById(state, relIds(si, 'PRODUCT')[0]), si)), worst: worstKind(lost.map(({ si }) => serviceKind(productById(state, relIds(si, 'PRODUCT')[0]), si))) },
         // cite the version that last recorded each item's status
         evidence: lost.map(({ oi, si }, i) => ({ path: evPath(findServiceItem(patch, oi.entityId, si.entityId) ? v : ctx.siSeen.get(`${oi.entityId}/${si.entityId}`) ?? v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].serviceStatus`), value: si.serviceStatus, label: `${names[i]} status` })),
       });
@@ -649,4 +771,367 @@ function postProcess(v, patch, before, state, events, ctx, notes) {
     if (n) events.push({ type: 'NOTE', description: n.noteContent, facts: { noteType: n.noteType }, evidence: [{ path: evPath(v, 'new', `orderNotes[#${n.entityId}].noteContent`), value: n.noteContent }] });
     else events.push({ type: 'OTHER_CHANGE', description: `Version ${v} changed: ${Object.keys(patch).filter((k) => !['attributeExtensions', 'orderVersionNumber', 'lastModifiedInfo'].includes(k)).join(', ') || 'audit info only'}.`, facts: {}, evidence: [{ path: evPath(v, 'new', 'orderVersionNumber'), value: v }] });
   }
+}
+
+// ---------- operational records ----------
+// Payments, tickets, boarding, partner messages, notifications, servicing cases, exceptions and
+// transactions are entity lists on the order. Changes are read version by version; whatever is still
+// wrong when the order was last seen is read once, at the last version (retrievalChecks).
+
+// a service item that no longer holds a place on the flight
+const INACTIVE_SERVICE = /CANCEL|REPLACED|REFUND|DENIED|NO_SHOW|SPLIT_OUT|EXCHANGED|INVALID|UNABLE/;
+const FAILED_PAYMENT = /DECLIN|EXPIR|SETTLEMENT_FAILED|^FAILED$|REJECT|CHARGEBACK/;
+const PAID_STATUS = /CAPTURED|SETTLED|^PAID$/;
+const isEmd = (t) => t?.documentType === 'EMD' || t?.attributeExtensions?.documentType === 'EMD';
+const payAmount = (p) => p?.paymentAmount || p?.amount;
+const recordOf = (o, list, id) => (o?.[list] || []).find((x) => x.entityId === id);
+const merged = (o, list, r) => ({ ...(recordOf(o, list, r.entityId) || {}), ...r });
+const segLabelById = (o, id) => { const p = productById(o, id); return p ? flightLabel(p) : id != null ? `segment #${id}` : 'the flight'; };
+
+function recordEvents(v, patch, before, ctx) {
+  const events = [];
+  const after = { ...before, products: [...products(before), ...products(patch).filter((p) => !productById(before, p.entityId))] };
+  for (const t of patch.tickets || []) { const m = merged(before, 'tickets', t); if (/ISSUED/.test(m.ticketStatus || '') && !isEmd(m)) ctx.ticketed = true; }
+
+  if ((patch.paymentFunctions || []).some((r) => r.attributeExtensions?.ticketedBeforeSettlementInd)) ctx.ticketed = true;
+  for (const r of patch.paymentFunctions || []) {
+    const prev = recordOf(before, 'paymentFunctions', r.entityId);
+    const p = merged(before, 'paymentFunctions', r);
+    if (!r.paymentStatus || !FAILED_PAYMENT.test(p.paymentStatus || '') || FAILED_PAYMENT.test(prev?.paymentStatus || '')) continue;
+    const stage = /SETTLE/.test(p.paymentStatus) ? 'settlement' : 'authorisation';
+    events.push({
+      type: 'PAYMENT_FAILED',
+      description: `Payment ${p.entityId}${p.paymentPurpose ? ` (${words(p.paymentPurpose)})` : ''}${payAmount(p) ? ` of ${money(payAmount(p))}` : ''} failed at ${stage}: ${words(p.paymentStatus)}${ctx.ticketed ? ', after the ticket had already been issued' : ''}.`,
+      facts: { paymentId: p.entityId, purpose: p.paymentPurpose ?? null, stage, status: p.paymentStatus, afterConfirmation: ctx.ticketed, amount: payAmount(p)?.amount ?? null },
+      evidence: [{ path: evPath(v, 'new', `paymentFunctions[#${r.entityId}].paymentStatus`), value: r.paymentStatus, label: 'Payment status' }],
+    });
+  }
+
+  for (const r of patch.boardingStatuses || []) {
+    const prev = recordOf(before, 'boardingStatuses', r.entityId);
+    const b = merged(before, 'boardingStatuses', r);
+    if (b.checkedInInd) ctx.checkedIn.add(`${b.individualId}/${b.segmentProductId}`);
+    if (/DENIED/.test(b.boardingOutcome || '') && !/DENIED/.test(prev?.boardingOutcome || '')) {
+      const involuntary = /INVOLUNTARY/.test(b.boardingOutcome) || !/VOLUNTARY/.test(b.boardingOutcome);
+      events.push({
+        type: 'DENIED_BOARDING',
+        description: `${paxName(after, b.individualId)} ${involuntary ? 'was denied boarding' : 'gave up their seat'} on ${segLabelById(after, b.segmentProductId)}${b.reason ? ` (${words(b.reason)})` : ''}.`,
+        facts: { involuntary, checkedIn: !!b.checkedInInd, reason: b.reason ?? null, flight: segLabelById(after, b.segmentProductId) },
+        evidence: [{ path: evPath(v, 'new', `boardingStatuses[#${r.entityId}].boardingOutcome`), value: r.boardingOutcome, label: 'Boarding outcome' }],
+      });
+    }
+  }
+
+  for (const r of patch.transactions || []) {
+    const prev = recordOf(before, 'transactions', r.entityId);
+    const t = merged(before, 'transactions', r);
+    const stuck = /FAIL|PARTIAL|ABORT|TIMEOUT/.test(t.transactionStatus || '') && !/^(PERFORMED|COMPLETED|DONE)$/.test(t.rollbackStatus || '');
+    if (!stuck || (prev && /FAIL|PARTIAL|ABORT|TIMEOUT/.test(prev.transactionStatus || ''))) continue;
+    const failed = (t.steps || []).find((x) => /FAIL/.test(x.stepStatus || ''));
+    events.push({
+      type: 'TRANSACTION_STUCK',
+      description: `${words(t.transactionType || 'order change')} ${t.entityId} stopped part way${failed ? ` at ${words(failed.step)}${failed.error ? ` ("${failed.error}")` : ''}` : ''}; rollback ${words(t.rollbackStatus || 'unknown')}${t.retryScheduledInd === false ? ', no retry scheduled' : ''}.`,
+      facts: { transactionType: t.transactionType ?? null, failedStep: failed?.step ?? null, rollback: t.rollbackStatus ?? null, retryScheduled: t.retryScheduledInd ?? null, notStarted: (t.steps || []).filter((x) => /NOT_STARTED/.test(x.stepStatus || '')).map((x) => x.step) },
+      evidence: [{ path: evPath(v, 'new', `transactions[#${r.entityId}].transactionStatus`), value: t.transactionStatus, label: 'Transaction status' }],
+    });
+  }
+  return events;
+}
+
+const hoursBetween = (a, b) => (a && b ? Math.round(minutesBetween(a, b) / 6) / 10 : null);
+
+/** What is still wrong when the order was last seen. Returns new events (version = last, unless set). */
+function retrievalChecks(state, out, ctx, lastV, at) {
+  const events = [];
+  const seenV = (list, id) => ctx.seen.get(`${list}/${id}`) ?? lastV;
+  const path = (list, id, field) => evPath(seenV(list, id), 'new', `${list}[#${id}]${field ? `.${field}` : ''}`);
+  const has = (type) => out.some((e) => e.type === type);
+  const cancelledOrder = (state.orderItems || []).length > 0 && (state.orderItems || []).every((oi) => oi.orderItemStatus === 'CANCELLED');
+  const activeFlights = new Map(); // segment product id -> [service items]
+  for (const { oi, si } of serviceItems(state)) {
+    const p = productById(state, relIds(si, 'PRODUCT')[0]);
+    if (!isFlightSegment(p) || oi.orderItemStatus === 'CANCELLED' || INACTIVE_SERVICE.test(si.serviceStatus || '')) continue;
+    if (ctx.cancelled.has(p.entityId)) continue;
+    if (!activeFlights.has(p.entityId)) activeFlights.set(p.entityId, []);
+    activeFlights.get(p.entityId).push({ oi, si });
+  }
+
+  // a cancelled flight with nothing done about it
+  for (const e of out.filter((x) => x.type === 'FLIGHT_CANCELLED')) {
+    const later = out.filter((x) => x.version >= e.version && ['REBOOKED', 'REFUND', 'ORDER_CANCELLED', 'GOODWILL_VOUCHER'].includes(x.type));
+    if (later.length || cancelledOrder || has('COMMITMENT_MISSED') || (state.servicingCases || []).some((c) => (c.commitments || []).length)) continue;
+    events.push({ type: 'NO_ALTERNATIVE_OFFERED', description: `No new flight, refund or other option recorded for cancelled ${e.facts.flight}${at && e.timestamp ? ` ${fmtDuration(minutesBetween(e.timestamp, at))} after the cancellation` : ''}.`, facts: { flight: e.facts.flight, hoursSince: hoursBetween(e.timestamp, at) }, evidence: e.evidence.slice(0, 1) });
+  }
+
+  // overnight wait for a replacement flight with no hotel or meals
+  if (!has('CARE_PROVIDED') && !has('CARE_MISSING') && !(state.dutyOfCare || []).length) {
+    const rb = out.find((x) => x.type === 'REBOOKED' && x.facts?.afterCancellation && x.facts.overnight);
+    const cancel = rb && out.find((x) => x.type === 'FLIGHT_CANCELLED' && x.version <= rb.version);
+    const atAirport = ctx.checkedIn.size > 0;
+    // with days of notice the passenger can wait at home; care is owed once they are already travelling
+    const planned = rb?.facts?.sameUpdate && cancel?.facts?.noticeHours >= 12;
+    if (rb && !planned && (atAirport || cancel?.facts?.noticeHours == null || cancel.facts.noticeHours < 24)) {
+      events.push({ type: 'CARE_MISSING', version: rb.version, description: `Passengers waited overnight for ${rb.facts.to} with no hotel or meals recorded${atAirport ? '; they had already checked in and were at the airport' : ''}.`, facts: { flight: rb.facts.to, overnight: true, strandedAtAirport: atAirport, inferred: true }, evidence: rb.evidence.slice(0, 1) });
+    }
+  }
+
+  // tickets that do not cover the flights the passengers now hold
+  // coupons name the flight by its flightSegmentID
+  const tickets = (state.tickets || []).filter((t) => !isEmd(t) && (t.coupons || []).length);
+  if (tickets.length && !cancelledOrder && !has('TRANSACTION_STUCK')) {
+    const segIdOf = (pid) => productById(state, pid)?.productAttributes?.productSpecificAttributes?.flightSegmentID;
+    const activeSegIds = new Set([...activeFlights.keys()].map(segIdOf));
+    const live = (c, t) => !/VOID|REFUND|EXCHANGED|SUSPENDED/.test(c.couponStatus || '') && !/VOID|REFUND|EXCHANGED|CANCEL/.test(t.ticketStatus || '');
+    // a flight the passengers have flown was evidently covered, whatever the ticket record says
+    const flown = (pid) => activeFlights.get(pid).every(({ si }) => si.serviceStatus === 'FLOWN');
+    const uncovered = [...activeFlights.keys()].filter((pid) => segIdOf(pid) != null && !flown(pid) && !tickets.some((t) => (t.coupons || []).some((c) => c.flightSegmentID === segIdOf(pid) && live(c, t))));
+    if (uncovered.length) {
+      const stale = tickets.filter((t) => (t.coupons || []).some((c) => live(c, t) && !activeSegIds.has(c.flightSegmentID)));
+      events.push({
+        type: 'TICKET_NOT_REISSUED',
+        description: `No valid ticket covers ${uncovered.map((pid) => segLabelById(state, pid)).join(', ')}${stale.length ? `; ticket ${stale.map((t) => t.entityId).join(', ')} is still valid only for the old flight` : ''}.`,
+        facts: { flights: uncovered.map((pid) => segLabelById(state, pid)), staleTickets: stale.map((t) => t.entityId) },
+        evidence: (stale.length ? stale : tickets).slice(0, 2).map((t) => ({ path: path('tickets', t.entityId, 'coupons'), value: JSON.stringify(t.coupons), label: `Ticket ${t.entityId} coupons` })),
+      });
+    }
+  }
+
+  // an order change left half done, or an order still locked
+  const ost = state.attributeExtensions || {};
+  if (!has('TRANSACTION_STUCK') && ((ost.processingState && !/IDLE|COMPLETE/.test(ost.processingState)) || ost.lock)) {
+    events.push({ type: 'TRANSACTION_STUCK', version: ctx.seen.get('orderState') ?? lastV, description: `Order left in processing state ${words(ost.processingState || 'locked')}${ost.lock ? `, locked by ${ost.lock.lockedBy} since ${ost.lock.lockedAt}` : ''}.`, facts: { processingState: ost.processingState ?? null, locked: !!ost.lock }, evidence: [{ path: evPath(ctx.seen.get('orderState') ?? lastV, 'new', 'attributeExtensions.processingState'), value: ost.processingState, label: 'Processing state' }].filter((x) => x.value !== undefined) });
+  }
+
+  // partner carrier messages that never resolved, and data the partner rejected
+  const OK_MSG = /^(ACKNOWLEDGED|RESPONDED|CONFIRMED|PROCESSED|DELIVERED|COMPLETED|SUCCESS)$/;
+  const badMsgs = (state.partnerMessages || []).filter((m) => /FAIL|ERROR|REJECT/.test(m.processingStatus || '') || (m.messageStatus && !OK_MSG.test(m.messageStatus)));
+  const rejectedFqtv = products(state).filter((p) => isFlightSegment(p) && /REJECT/.test(p.attributeExtensions?.fqtvStatus || ''));
+  if (badMsgs.length || rejectedFqtv.length) {
+    const loop = badMsgs.some((m) => (m.attempts || 0) >= 10 && m.escalatedInd !== true);
+    events.push({
+      type: 'PARTNER_UNRESOLVED',
+      description: `${[...badMsgs.map((m) => `${words(m.messageType || 'message')} with ${m.partner || 'a partner'}: ${words(m.processingStatus && /FAIL|ERROR|REJECT/.test(m.processingStatus) ? m.processingStatus : m.messageStatus)}${m.attempts ? ` after ${m.attempts} attempts` : ''}${m.lastError ? ` (${m.lastError})` : ''}${m.response?.text ? ` (${m.response.text})` : ''}`), ...rejectedFqtv.map((p) => `frequent flyer data rejected on ${flightLabel(p)}`)].join('; ')}.`,
+      facts: { count: badMsgs.length + rejectedFqtv.length, partners: [...new Set(badMsgs.map((m) => m.partner).filter(Boolean))], retryLoop: loop, attempts: Math.max(0, ...badMsgs.map((m) => m.attempts || 0)) },
+      evidence: [...badMsgs.map((m) => ({ path: path('partnerMessages', m.entityId, m.processingStatus && /FAIL|ERROR|REJECT/.test(m.processingStatus) ? 'processingStatus' : 'messageStatus'), value: /FAIL|ERROR|REJECT/.test(m.processingStatus || '') ? m.processingStatus : m.messageStatus, label: `${m.messageType || 'message'} status` })), ...rejectedFqtv.map((p) => ({ path: evPath(ctx.whereIs(`products[#${p.entityId}].attributeExtensions.fqtvStatus`), 'new', `products[#${p.entityId}].attributeExtensions.fqtvStatus`), value: p.attributeExtensions.fqtvStatus, label: 'Frequent flyer status' }))],
+    });
+  }
+
+  // services that belong to no flight on this order (left over from another order)
+  const orphans = activeServices(state).filter(({ si }) => {
+    const p = productById(state, relIds(si, 'PRODUCT')[0]);
+    const parent = parentSegmentId(p);
+    return !!p.attributeExtensions?.externalOrderRef || (parent == null ? products(state).some(isFlightSegment) : !productById(state, parent));
+  });
+  if (orphans.length) {
+    const p0 = productById(state, relIds(orphans[0].si, 'PRODUCT')[0]);
+    events.push({ type: 'ORPHANED_SERVICE', description: `${orphans.length} booked service(s) (${[...new Set(orphans.map(({ si }) => serviceLabel(productById(state, relIds(si, 'PRODUCT')[0]))))].join(', ')}) are not attached to any flight on this order${p0.attributeExtensions?.externalOrderRef ? `; they still point to order ${p0.attributeExtensions.externalOrderRef}` : ''}.`, facts: { count: orphans.length, externalOrderRef: p0.attributeExtensions?.externalOrderRef ?? null }, evidence: orphans.slice(0, 3).map(({ oi, si }) => ({ path: evPath(ctx.siSeen.get(`${oi.entityId}/${si.entityId}`) ?? 1, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].relationships`), value: `PRODUCT ${relIds(si, 'PRODUCT')[0]}`, label: 'Service' })) });
+  }
+
+  // a paid extra never marked delivered although the journey has been flown
+  const flightItems = [...activeFlights.values()].flat();
+  const explained = out.some((e) => ['ANCILLARY_FAILED', 'PARTNER_UNRESOLVED', 'ORPHANED_SERVICE', 'TRANSACTION_STUCK', 'SERVICE_UNFULFILLABLE'].includes(e.type));
+  if (!explained && flightItems.length && flightItems.every(({ si }) => si.serviceStatus === 'FLOWN')) {
+    const undelivered = activeServices(state).filter(({ si }) => (si.price?.amount || 0) > 0 && /^(CONFIRMED|PENDING|REQUESTED|HELD)$/.test(si.serviceStatus || ''));
+    if (undelivered.length) {
+      const names = undelivered.map(({ si }) => serviceLabel(productById(state, relIds(si, 'PRODUCT')[0])));
+      events.push({ type: 'SERVICE_UNFULFILLABLE', description: `Paid ${[...new Set(names)].join(', ')} still shows ${words(undelivered[0].si.serviceStatus)} after the journey was flown: never delivered, and nothing was raised.`, facts: { service: names[0], paid: true, undeliveredAfterTravel: true, amount: undelivered.reduce((sum, { si }) => sum + (si.price?.amount || 0), 0) }, evidence: undelivered.slice(0, 3).map(({ oi, si }) => ({ path: evPath(ctx.siSeen.get(`${oi.entityId}/${si.entityId}`) ?? 1, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].serviceStatus`), value: si.serviceStatus, label: 'Service status' })) });
+    }
+  }
+
+  // a seat product the aircraft does not have (a lie-flat seat sold on a recliner cabin)
+  for (const { oi, si } of activeServices(state)) {
+    const p = productById(state, relIds(si, 'PRODUCT')[0]);
+    const need = p?.attributeExtensions?.requiredSeatType;
+    const seg = productById(state, parentSegmentId(p));
+    const cabins = seg?.productAttributes?.productSpecificAttributes?.datedOperatingLeg?.[0]?.carrierType?.cabins;
+    if (!need || !cabins?.length || cabins.some((c) => c.seatType === need)) continue;
+    events.push({ type: 'SERVICE_UNFULFILLABLE', version: ctx.siSeen.get(`${oi.entityId}/${si.entityId}`) ?? 1, description: `${serviceLabel(p)} (${words(need)} seat) was sold on ${flightLabel(seg)}, but its aircraft (${seg.productAttributes.productSpecificAttributes.datedOperatingLeg[0].carrierType.carrierTypeName || 'operating aircraft'}) has only ${[...new Set(cabins.map((c) => words(c.seatType)))].join(' and ')} seats.`, facts: { service: serviceLabel(p), required: need, available: cabins.map((c) => c.seatType), paid: serviceKind(p, si) === 'paid' }, evidence: [{ path: evPath(ctx.siSeen.get(`${oi.entityId}/${si.entityId}`) ?? 1, 'new', `products[#${p.entityId}].attributeExtensions.requiredSeatType`), value: need, label: 'Seat sold' }] });
+  }
+
+  // work items nobody picked up, and promises past their due date
+  const unworked = [
+    ...(state.exceptions || []).filter((x) => /OPEN|NEW|UNASSIGNED/.test(x.exceptionStatus || '') && x.assignedTo == null && (!at || !x.raisedAt || minutesBetween(x.raisedAt, at) >= 60)).map((x) => ({ list: 'exceptions', id: x.entityId, what: `${words(x.exceptionType)} exception`, urgent: /REACCOM|DUTY|CARE/.test(x.exceptionType || ''), field: 'assignedTo', since: x.raisedAt })),
+    ...(state.servicingCases || []).filter((c) => /OPEN|NEW|UNASSIGNED/.test(c.caseStatus || '') && c.assignedTo == null && (!at || !c.openedAt || minutesBetween(c.openedAt, at) >= (c.targetResponseMinutes ?? 60))).map((c) => ({ list: 'servicingCases', id: c.entityId, what: `${words(c.category)} case`, urgent: /URGENT|HIGH/.test(c.priority || '') || /DUTY|CARE|REACCOM/.test(c.category || ''), field: 'assignedTo', since: c.openedAt })),
+  ];
+  if (unworked.length) {
+    events.push({ type: 'CASE_UNWORKED', description: `${unworked.map((u) => `${u.what} ${u.id} still unassigned${at && u.since ? ` after ${fmtDuration(minutesBetween(u.since, at))}` : ''}`).join('; ')}.`, facts: { count: unworked.length, urgent: unworked.some((u) => u.urgent), items: unworked.map((u) => u.what), withCareMissing: (has('CARE_MISSING') || events.some((e) => e.type === 'CARE_MISSING')) && unworked.every((u) => /duty|care|reaccom/i.test(u.what)) }, evidence: unworked.map((u) => ({ path: path(u.list, u.id, 'assignedTo'), value: null, label: `${u.what} assignee` })) });
+  }
+  const missed = [];
+  for (const c of state.servicingCases || []) (c.commitments || []).forEach((m, i) => { if (at && m.dueAt && /OPEN|PENDING|NEW/.test(m.commitmentStatus || 'OPEN') && minutesBetween(m.dueAt, at) > 0) missed.push({ c, m, i }); });
+  if (missed.length) {
+    events.push({ type: 'COMMITMENT_MISSED', description: `${missed.map(({ c, m }) => `${words(m.commitmentType || 'promise')} promised in case ${c.entityId}, due ${m.dueAt}, not done${at ? ` (${fmtDuration(minutesBetween(m.dueAt, at))} late)` : ''}`).join('; ')}.`, facts: { count: missed.length, types: missed.map(({ m }) => m.commitmentType), hoursLate: Math.max(...missed.map(({ m }) => hoursBetween(m.dueAt, at) || 0)), closedCase: missed.some(({ c }) => /CLOSED/.test(c.caseStatus || '')) }, evidence: missed.map(({ c, m, i }) => ({ path: path('servicingCases', c.entityId, `commitments[${i}].commitmentStatus`), value: m.commitmentStatus, label: `${m.commitmentType || 'promise'} status` })) });
+  }
+
+  // the customer was never reached about a disruption
+  const notes = state.notifications || [];
+  const byTrigger = new Map();
+  for (const n of notes) { if (!byTrigger.has(n.trigger)) byTrigger.set(n.trigger, []); byTrigger.get(n.trigger).push(n); }
+  const unreached = [...byTrigger].filter(([, ns]) => ns.some((n) => /FAIL|UNDELIVER|BOUNCE|REJECT/.test(n.deliveryStatus || '')) && !ns.some((n) => /DELIVERED|READ|OPENED/.test(n.deliveryStatus || '')));
+  if (unreached.length) {
+    const disruption = unreached.some(([t]) => /CANCEL|DELAY|SCHEDULE|REACCOM|REBOOK|DISRUPT|GATE|DIVERT/.test(t || ''));
+    const failed = unreached.flatMap(([, ns]) => ns);
+    events.push({ type: 'NOTIFICATION_FAILED', description: `${unreached.map(([t]) => words(t)).join(' and ')} message(s) never reached the customer (${[...new Set(failed.map((n) => `${words(n.channel)}: ${n.error || words(n.deliveryStatus)}`))].join('; ')}).`, facts: { triggers: unreached.map(([t]) => t), disruption, channels: [...new Set(failed.map((n) => n.channel))] }, evidence: failed.slice(0, 3).map((n) => ({ path: path('notifications', n.entityId, 'deliveryStatus'), value: n.deliveryStatus, label: `${n.trigger} delivery` })) });
+  }
+
+  // different channels showed the customer different things
+  const views = state.channelViews || [];
+  const seatSeen = new Map();
+  for (const w of views) for (const a of w.seatAssignments || []) { const k = `${a.individualId}/${a.segmentProductId}`; if (!seatSeen.has(k)) seatSeen.set(k, new Set()); seatSeen.get(k).add(a.seat ?? 'none'); }
+  const versionsSeen = new Set(views.map((w) => w.viewedOrderVersion).filter((x) => x != null));
+  if ([...seatSeen.values()].some((x) => x.size > 1) || versionsSeen.size > 1) {
+    const stale = views.filter((w) => w.viewedOrderVersion != null && w.viewedOrderVersion < Math.max(...versionsSeen));
+    events.push({ type: 'INFORMATION_INCONSISTENT', description: `Channels showed different versions of the order${stale.length ? ` (${stale.map((w) => `${words(w.channel)} read version ${w.viewedOrderVersion} from ${words(w.source)}`).join('; ')})` : ''}.`, facts: { channels: views.map((w) => w.channel), staleChannels: stale.map((w) => w.channel) }, evidence: (stale.length ? stale : views).slice(0, 3).map((w) => ({ path: path('channelViews', w.entityId, 'viewedOrderVersion'), value: w.viewedOrderVersion, label: `${w.channel} version` })) });
+  }
+
+  // a long delay on a flown flight with no compensation looked at
+  if (!has('COMPENSATION')) {
+    for (const p of products(state).filter(isFlightSegment)) {
+      const act = p.productAttributes?.categorySpecificAttributes?.arrival?.actualDateTime;
+      const sch = arrTime(p);
+      const mins = act && sch ? minutesBetween(sch, act) : null;
+      if (mins != null && mins >= 180) {
+        events.push({ type: 'COMPENSATION_UNASSESSED', description: `${flightLabel(p)} arrived ${fmtDuration(mins)} late; no compensation was assessed or offered.`, facts: { flight: flightLabel(p), arrivalDelayMinutes: mins }, evidence: [{ path: evPath(ctx.whereIs(`products[#${p.entityId}].productAttributes.categorySpecificAttributes.arrival.actualDateTime`), 'new', `products[#${p.entityId}].productAttributes.categorySpecificAttributes.arrival.actualDateTime`), value: act, label: 'Actual arrival' }] });
+        break;
+      }
+    }
+  }
+
+  // compensation paid twice for the same event
+  const comps = out.filter((e) => e.type === 'COMPENSATION');
+  const byReason = new Map();
+  for (const c of comps) { const k = c.facts?.reason || 'compensation'; if (byReason.has(k)) { c.facts.duplicate = true; events.push({ type: 'COMPENSATION_DUPLICATE', version: c.version, description: `${words(k)} compensation issued a second time for the same event (first in version ${byReason.get(k).version}).`, facts: { reason: k, amount: c.facts.amountEach ?? null }, evidence: c.evidence.slice(0, 1) }); } else byReason.set(k, c); }
+
+  // the same item paid for twice
+  const pays = state.paymentFunctions || [];
+  const retryOf = (p) => p.attributeExtensions?.retryOfPaymentId;
+  const dup = pays.filter((p) => retryOf(p) && PAID_STATUS.test(p.paymentStatus || '') && PAID_STATUS.test(recordOf(state, 'paymentFunctions', retryOf(p))?.paymentStatus || ''));
+  if (dup.length) {
+    events.push({ type: 'DUPLICATE_CHARGE', description: `Charged twice: ${dup.map((p) => `${p.entityId} (${money(payAmount(p))}) retried ${retryOf(p)} although both were settled`).join('; ')}.`, facts: { count: dup.length, amount: dup.reduce((sum, p) => sum + (payAmount(p)?.amount || 0), 0) }, evidence: dup.flatMap((p) => [{ path: path('paymentFunctions', p.entityId, 'paymentStatus'), value: p.paymentStatus, label: `${p.entityId} status` }, { path: path('paymentFunctions', retryOf(p), 'paymentStatus'), value: recordOf(state, 'paymentFunctions', retryOf(p))?.paymentStatus, label: `${retryOf(p)} status` }]) });
+  }
+
+  // a reroute after the travel documents were checked for the old route
+  const checks = (state.documentChecks || []).filter((d) => d.checkedAt);
+  const reroute = out.filter((e) => e.type === 'REBOOKED' && e.facts?.rerouted);
+  if (checks.length && reroute.length) {
+    const lastCheck = checks.reduce((a, b) => (minutesBetween(a.checkedAt, b.checkedAt) > 0 ? b : a));
+    const after = reroute.filter((e) => e.timestamp && minutesBetween(lastCheck.checkedAt, e.timestamp) > 0);
+    if (after.length) events.push({ type: 'DOCUMENT_CHECK_OUTDATED', description: `Travel documents were last checked for ${lastCheck.itinerary || 'the original route'} (${(lastCheck.countries || []).join(', ')}) before the passenger was rerouted via ${after[0].facts.segments?.join(' + ') || after[0].facts.to}; no new check is recorded.`, facts: { checkedAt: lastCheck.checkedAt, itinerary: lastCheck.itinerary ?? null, countries: lastCheck.countries || [], newRoute: after[0].facts.segments || [after[0].facts.to] }, evidence: [{ path: path('documentChecks', lastCheck.entityId, 'checkedAt'), value: lastCheck.checkedAt, label: 'Last document check' }, ...after[0].evidence.slice(0, 1)] });
+  }
+
+  // a connection that no longer works after a delay, with the onward flight not protected
+  for (const cx of state.connections || []) {
+    const from = productById(state, cx.fromSegmentProductId);
+    const to = productById(state, cx.toSegmentProductId);
+    if (!from || !to || !activeFlights.has(to.entityId) || has('MISSED_CONNECTION')) continue;
+    const arr = from.productAttributes?.categorySpecificAttributes?.arrival;
+    const fromArr = arr?.actualDateTime || arr?.estimatedDateTime;
+    if (!fromArr || !depTime(to)) continue;
+    const gap = minutesBetween(fromArr, depTime(to));
+    if (gap < (cx.minimumConnectionMinutes ?? 45)) {
+      events.push({ type: 'MISSED_CONNECTION', description: `${flightLabel(from)} now arrives ${fromArr}, leaving ${fmtDuration(gap)} to make ${flightLabel(to)} at ${cx.airport || 'the connection'} (minimum ${cx.minimumConnectionMinutes ?? 45} min); the onward flight was not protected.`, facts: { airport: cx.airport ?? null, gapMinutes: gap, minimumMinutes: cx.minimumConnectionMinutes ?? null, unprotected: true }, evidence: [{ path: evPath(ctx.whereIs(`products[#${from.entityId}].productAttributes.categorySpecificAttributes.arrival`), 'new', `products[#${from.entityId}].productAttributes.categorySpecificAttributes.arrival`), value: JSON.stringify(arr), label: 'Arrival (estimated)' }] });
+    }
+  }
+  return events;
+}
+
+/** Booked extras and special service requests still live on the order. */
+function activeServices(o) {
+  return [...serviceItems(o)].filter(({ oi, si }) => isBookedService(productById(o, relIds(si, 'PRODUCT')[0])) && oi.orderItemStatus !== 'CANCELLED' && !INACTIVE_SERVICE.test(si.serviceStatus || ''));
+}
+
+// ---------- production flags ----------
+// Production orders mark what went wrong with attributeExtensions flags on products, service items,
+// payments, fare components, travellers and the order itself, and with operational notes. These read
+// them into the same event types the record lists produce; `seen` stops a defect being reported twice.
+const NOTE_RULES = [
+  { type: 'CASE_UNWORKED', re: /unassigned for|no agent (?:has )?picked|not picked up|sat (?:in the queue|there) .*(?:no one|nobody)/i },
+  { type: 'NOTIFICATION_FAILED', re: /delivery status:? *(?:failed|undeliver)|number not (?:reachable|routable)|message bounced/i },
+  { type: 'COMMITMENT_MISSED', re: /commitment .*not actioned|not actioned .*commitment|promised .*(?:never|not) (?:done|processed|happened)|no (?:refund|callback|confirmation|voucher)\b[^.]*(?:received|issued|recorded|found)|none issued|no rebooking was performed/i },
+  { type: 'INFORMATION_INCONSISTENT', re: /conflicting (?:answers|information)|quoted a different|disputes? .*different figure|stale (?:schedule )?data|cached [^.]*(?:not|had not) refreshed/i },
+  { type: 'PARTNER_UNRESOLVED', re: /retried [^.]*\(\d{2,} attempts\)|no (?:alert or )?escalation (?:was )?raised/i, facts: { retryLoop: true } },
+  { type: 'PARTNER_UNRESOLVED', re: /did not match the passport|was malformed|submission was rejected|entitlements [^.]*not recognised/i, facts: { dataQuality: true } },
+  { type: 'SERVICE_UNFULFILLABLE', re: /charged but not (?:provided|delivered)|paid (?:for )?but (?:not|never) (?:provided|delivered|received)/i },
+  { type: 'TICKET_NOT_REISSUED', re: /no reissue (?:was )?performed|coupons?(?:\(s\))? still show/i },
+  { type: 'ORPHANED_SERVICE', re: /no active segment to attach|linked to (?:a )?(?:cancelled|replaced) segment/i },
+];
+
+function flagEvents(v, patch, before, ctx, versionEvents, notes) {
+  const out = [];
+  ctx.flagged = ctx.flagged || new Set();
+  const once = (key, e) => { if (ctx.flagged.has(key)) return; ctx.flagged.add(key); out.push(e); };
+  const have = (type) => versionEvents.some((e) => e.type === type) || out.some((e) => e.type === type);
+  const after = { ...before, products: [...products(before).map((p) => ({ ...p, ...(productById(patch, p.entityId) || {}) })), ...products(patch).filter((p) => !productById(before, p.entityId))], individuals: before.individuals || patch.individuals };
+  const ev = (rel, value, label) => ({ path: evPath(v, 'new', rel), value, label });
+
+  // flight segments
+  for (const p of products(patch)) {
+    const x = p.attributeExtensions || {};
+    const base = `products[#${p.entityId}].attributeExtensions`;
+    const label = flightLabel(productById(after, p.entityId) || p);
+    if (x.involuntaryRerouteInd && x.passengerRequestedInd === false) for (const e of versionEvents.filter((e) => e.type === 'REBOOKED')) e.facts.rerouteWithoutChoice = true;
+    if (x.connectionBrokenInd && !have('MISSED_CONNECTION')) once(`cx/${p.entityId}`, { type: 'MISSED_CONNECTION', description: `Connection onto ${label} broken: ${x.availableConnectionMinutes ?? '?'} min available against a ${x.minimumConnectionMinutes ?? '?'} min minimum, and the onward flight was not protected.`, facts: { gapMinutes: x.availableConnectionMinutes ?? null, minimumMinutes: x.minimumConnectionMinutes ?? null, unprotected: true }, evidence: [ev(`${base}.connectionBrokenInd`, true, 'Connection broken')] });
+    if (x.overnightRebookInd || x.unsociableHourInd) {
+      for (const e of versionEvents.filter((e) => e.type === 'REBOOKED')) Object.assign(e.facts, { overnight: e.facts.overnight || !!x.overnightRebookInd, unsociable: e.facts.unsociable || !!x.unsociableHourInd });
+      if (x.hotelOfferedInd === false && !have('CARE_MISSING') && !have('CARE_PROVIDED')) once(`care/${p.entityId}`, { type: 'CARE_MISSING', description: `Passengers were rebooked onto ${label}${x.overnightRebookInd ? ' the next day' : ' at an unsociable hour'} and no hotel was offered.`, facts: { flight: label, overnight: !!x.overnightRebookInd, strandedAtAirport: ctx.checkedIn.size > 0 }, evidence: [ev(`${base}.hotelOfferedInd`, false, 'Hotel offered')] });
+    }
+    if (x.scheduleChangeInd && x.passengerNotifiedInd === false) once(`notify/${p.entityId}`, { type: 'NOTIFICATION_FAILED', description: `The customer was not told about the schedule change to ${label}${x.scheduleChangeFlagRaisedInd === false ? '; the change was never flagged for action' : ''}.`, facts: { triggers: ['SCHEDULE_CHANGE'], disruption: true, notFlagged: x.scheduleChangeFlagRaisedInd === false }, evidence: [ev(`${base}.passengerNotifiedInd`, false, 'Passenger notified')] });
+    if (x.compensationAssessedInd === false) once(`comp/${p.entityId}`, { type: 'COMPENSATION_UNASSESSED', description: `${label}: compensation under ${x.regulatoryRegime || 'the applicable rules'} was not assessed.`, facts: { flight: label, regime: x.regulatoryRegime ?? null }, evidence: [ev(`${base}.compensationAssessedInd`, false, 'Compensation assessed')] });
+    if (x.transitDocumentCheckPerformedInd === false) once(`doc/${p.entityId}`, { type: 'DOCUMENT_CHECK_OUTDATED', description: `Passengers rerouted via ${label} without a transit document check${x.transitCountryCode ? ` for ${x.transitCountryCode}` : ''}.`, facts: { countries: x.transitCountryCode ? [x.transitCountryCode] : [] }, evidence: [ev(`${base}.transitDocumentCheckPerformedInd`, false, 'Transit document check')] });
+  }
+
+  // service items
+  const dupComp = new Set();
+  for (const { oi, si } of serviceItems(patch)) {
+    const x = si.attributeExtensions || {};
+    const base = `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}]`;
+    const old = findServiceItem(before, oi.entityId, si.entityId);
+    const status = si.serviceStatus ?? old?.serviceStatus;
+    const p = productById(after, relIds(si, 'PRODUCT')[0] ?? relIds(old, 'PRODUCT')[0]);
+    const who = paxName(after, relIds(si, 'INDIVIDUAL')[0] ?? relIds(old, 'INDIVIDUAL')[0]);
+    if (si.serviceStatus === 'UNABLE_TO_FULFIL' || x.fulfilmentFailureReasonCode) once(`unf/${oi.entityId}/${si.entityId}`, { type: 'SERVICE_UNFULFILLABLE', description: `${serviceLabel(p)} sold to ${who} cannot be delivered${x.fulfilmentFailureReasonCode ? ` (${words(x.fulfilmentFailureReasonCode)})` : ''}${x.inventoryValidationPerformedInd === false ? '; it was never checked against the flight at sale' : ''}.`, facts: { service: serviceLabel(p), reason: x.fulfilmentFailureReasonCode ?? null, paid: serviceKind(p, si) === 'paid' }, evidence: [ev(`${base}.serviceStatus`, si.serviceStatus, 'Service status')].filter((e) => e.value !== undefined) });
+    if (x.travellerActiveInOrderInd === false || (x.expectedOrderRefId && x.orderRefId && x.expectedOrderRefId !== x.orderRefId)) once(`orph/${oi.entityId}/${si.entityId}`, { type: 'ORPHANED_SERVICE', description: `${serviceLabel(p)} for ${who} still points to order ${x.orderRefId || '?'}${x.expectedOrderRefId ? ` instead of ${x.expectedOrderRefId}` : ''}${x.travellerActiveInOrderInd === false ? ', where the traveller is no longer active' : ''}.`, facts: { count: 1, externalOrderRef: x.orderRefId ?? null }, evidence: [ev(`${base}.attributeExtensions.orderRefId`, x.orderRefId, 'Order reference')] });
+    if (x.involuntaryDowngradeInd && x.passengerConsentInd !== true && !have('CABIN_DOWNGRADE')) once(`dg/${oi.entityId}`, { type: 'CABIN_DOWNGRADE', description: `${who} was moved from cabin ${x.bookedCabinCode || '?'} to ${x.assignedCabinCode || '?'} by the airline${x.downgradeReasonCode ? ` (${words(x.downgradeReasonCode)})` : ''}, without consent.`, facts: { from: x.bookedCabinCode ?? null, to: x.assignedCabinCode ?? null, reason: x.downgradeReasonCode ?? null }, evidence: [ev(`${base}.attributeExtensions.involuntaryDowngradeInd`, true, 'Involuntary downgrade')] });
+    if (status === 'DENIED_BOARDING' && si.serviceStatus && !have('DENIED_BOARDING')) {
+      const involuntary = x.deniedBoardingTypeCode !== 'VOLUNTARY';
+      once(`db/${v}`, { type: 'DENIED_BOARDING', description: `${who} ${involuntary ? 'was denied boarding' : 'volunteered to give up their seat'} on ${flightLabel(productById(after, parentSegmentId(p)) || p)}${x.oversaleCount ? ` (flight oversold by ${x.oversaleCount})` : ''}.`, facts: { involuntary, checkedIn: !!x.checkedInInd }, evidence: [ev(`${base}.serviceStatus`, 'DENIED_BOARDING', 'Service status')] });
+    }
+    if (x.allowanceReducedInd && !have('FARE_CONDITIONS_WORSENED')) once(`bag/${v}`, { type: 'FARE_CONDITIONS_WORSENED', description: `${who}'s baggage allowance was reduced from ${x.originalAllowancePieces ?? '?'} pieces when the fare was mapped from ${x.mappedFromFareBasis || '?'} to ${x.mappedToFareBasis || '?'}.`, facts: { bagsBefore: x.originalAllowancePieces ?? null, changes: ['bags'] }, evidence: [ev(`${base}.attributeExtensions.allowanceReducedInd`, true, 'Allowance reduced')] });
+    const partner = x.slaBreachedInd ? `unconfirmed by the partner for ${x.hoursPending ?? '?'}h against a ${x.confirmationSlaHours ?? '?'}h target (${words(x.lastPartnerMessageStatus || 'no answer')})`
+      : x.fulfilmentStatus === 'UNKNOWN' ? `status unknown after ${x.partnerStatusQueryAttempts ?? '?'} queries to ${x.partnerSystem || 'the partner'} (${words(x.lastQueryResult || 'no answer')})`
+      : (x.retryCount ?? 0) >= 3 && !/^(OK|ACK|CONFIRMED|SUCCESS)/.test(x.lastResponse || '') ? `${words(x.partnerMessageType || 'message')} retried ${x.retryCount} times${x.escalatedInd === false ? ' without escalation' : ''} (${words(x.lastResponse || 'no answer')})` : null;
+    if (partner) once(`pm/${oi.entityId}/${si.entityId}`, { type: 'PARTNER_UNRESOLVED', description: `${serviceLabel(p)} for ${who}: ${partner}.`, facts: { count: 1, retryLoop: (x.retryCount ?? 0) >= 10 && x.escalatedInd !== true, attempts: x.retryCount ?? x.partnerStatusQueryAttempts ?? null }, evidence: [ev(`${base}.attributeExtensions`, JSON.stringify(x), 'Partner status')] });
+    if (x.eventReference && (x.compensationAmount || x.voucherAmount)) {
+      const prior = ctx.compRefs?.get(x.eventReference);
+      if (prior != null && prior < v && x.priorPayoutCheckPerformedInd !== true) dupComp.add(x.eventReference);
+      (ctx.compRefs = ctx.compRefs || new Map()).set(x.eventReference, prior ?? v);
+    }
+  }
+  for (const ref of dupComp) {
+    for (const e of versionEvents.filter((e) => e.type === 'COMPENSATION' || e.type === 'GOODWILL_VOUCHER')) e.facts.duplicate = true;
+    once(`dupc/${ref}`, { type: 'COMPENSATION_DUPLICATE', description: `Compensation for ${ref} issued again (first in version ${ctx.compRefs.get(ref)}), with no check for an earlier payout.`, facts: { reason: ref }, evidence: [ev('orderItems', ref, 'Event reference')] });
+  }
+
+  // payments: ticketed before the money was settled
+  for (const r of patch.paymentFunctions || []) if (r.attributeExtensions?.ticketedBeforeSettlementInd) ctx.ticketed = true;
+
+  // fare repriced during an involuntary rebook, without telling the customer
+  const fc = (patch.fareComponents || []).find((f) => f.attributeExtensions?.repricedDuringInvoluntaryRebookInd && f.attributeExtensions?.fareAttributeChangeNotifiedInd === false);
+  if (fc && !have('FARE_CONDITIONS_WORSENED')) once(`fc/${v}`, { type: 'FARE_CONDITIONS_WORSENED', description: 'The fare was repriced during the involuntary rebooking and the changed fare conditions were not communicated.', facts: { changes: ['repriced'], notified: false }, evidence: [ev(`fareComponents[#${fc.entityId}].attributeExtensions.repricedDuringInvoluntaryRebookInd`, true, 'Repriced')] });
+
+  // traveller data that fails validation
+  const badData = (patch.individuals || []).find((i) => i.attributeExtensions?.formatValidInd === false);
+  if (badData) once(`dq/${badData.entityId}`, { type: 'PARTNER_UNRESOLVED', description: `Data for ${paxName(after, badData.entityId)} fails format validation, so partners reject it.`, facts: { count: 1, dataQuality: true }, evidence: [ev(`individuals[#${badData.entityId}].attributeExtensions.formatValidInd`, false, 'Format valid')] });
+
+  // an order change applied only in part
+  const tx = patch.attributeExtensions?.transactionState;
+  if (tx && /PARTIAL|FAILED|STUCK|INCOMPLETE/.test(tx) && !have('TRANSACTION_STUCK')) once(`tx/${patch.attributeExtensions.transactionId || v}`, { type: 'TRANSACTION_STUCK', description: `Order change ${patch.attributeExtensions.transactionId || ''} ${words(tx)}${patch.attributeExtensions.failedStep ? ` at ${words(patch.attributeExtensions.failedStep)}` : ''}${patch.attributeExtensions.autoRecoveryAttemptedInd === false ? '; no automatic recovery was attempted' : ''}.`, facts: { failedStep: patch.attributeExtensions.failedStep ?? null, retryScheduled: patch.attributeExtensions.autoRecoveryAttemptedInd ?? null }, evidence: [ev('attributeExtensions.transactionState', tx, 'Transaction state')] });
+
+  // what operational notes report
+  for (const n of notes || []) {
+    for (const rule of NOTE_RULES) {
+      if (!rule.re.test(n.noteContent || '') || have(rule.type)) continue;
+      once(`note/${rule.type}`, { type: rule.type, description: `${n.noteContent}`, facts: { fromNote: true, disruption: rule.type === 'NOTIFICATION_FAILED' ? /cancel|delay|schedule|disrupt/i.test(n.noteContent) : undefined, count: 1, ...(rule.facts || {}) }, evidence: [ev(`orderNotes[#${n.entityId}].noteContent`, n.noteContent, `${n.noteType} note`)] });
+    }
+  }
+  return out;
 }

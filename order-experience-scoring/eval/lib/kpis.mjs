@@ -85,7 +85,7 @@ function kpiGolden(allRows, run, exp) {
     };
   });
   const ok = cases.filter((c) => c.scored);
-  if (!ok.length) return { value: null, display: 'not measured', label: 'no golden order was scored (see operations)', metrics: { cases: cases.length, scored: 0 }, cases };
+  if (!ok.length) return { value: null, display: 'not measured', label: 'no golden order was scored (see operations)', metrics: { cases: cases.length, scored: 0, notScored: cases.length }, cases };
   const within = ok.filter((c) => c.within).length;
   const rate = within / ok.length;
   const errs = ok.map((c) => c.error);

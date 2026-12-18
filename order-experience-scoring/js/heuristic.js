@@ -19,22 +19,57 @@ function delayPoints(mins) {
 // Points for cancellations and how they were recovered. A plain cancellation, even with a
 // rebooking, stays a poor experience; it recovers to Good only with clear evidence of care:
 // rebooked at once, every booked service carried over, hotel and meals, or a full refund.
+// Calibrated to the golden-set anchor "flight cancelled and rebooked next day = 45", while a
+// cancellation handled well (notice, immediate rebooking, services kept, care given) stays Good.
 export const CANCELLATION = {
   cancelled: -18,
   shortNoticeHours: 24, shortNotice: -3,
   longNoticeHours: 14 * 24, longNotice: 3,
   rebooked: 2,
   sameUpdate: 2,
-  rerouted: -3,
-  unsociable: -2,
+  rerouted: -3, rerouteImposed: -5,
+  // an overnight move told 12h+ ahead with the new flight confirmed at once is a re-plan, not a stranding
+  plannedNoticeHours: 12,
+  unsociable: -3,
+  // waiting overnight for the replacement flight: at short notice the passengers are already
+  // travelling; with days of notice it is a re-plan. Hotel and meals take the overnight cost away.
+  overnightShortNotice: -10, overnightNoticeHours: 48, overnightPlanned: -2,
   carriedOver: 3,
-  lostService: -6,
-  careProvided: 6,
-  careMissing: -8,
+  careProvided: 6, careOvernight: 4,
+  careMissing: -15, strandedAtAirport: -10,
   refundPending: 2,
-  refundShort: -8,
+  refundShort: -20,
   refundFull: 2,
-  refundOverdue: -10,
+  refundOverdue: -25,
+};
+
+// How much a lost or undelivered booked service costs, by what it was for.
+export const LOST_SERVICE = { assistance: -30, meal: -20, paid: -15, standard: -8, included: -6 };
+
+// Order integrity and servicing defects, in severity tiers (minor -5, moderate -10/-15,
+// major -20/-25, critical -30 and over). See eval/README.md for the golden-set fit.
+export const DEFECT = {
+  paymentFailed: -20, paymentFailedAfterTicketing: -15,
+  duplicateCharge: -35,
+  deniedBoarding: -25, deniedBoardingCheckedIn: -5, deniedBoardingVoluntary: 0,
+  cabinDowngrade: -30,
+  equipmentChange: -12, carrierChange: -5,
+  fareWorsenedPerChange: -10, fareWorsenedMax: 2,
+  noAlternative: -15,
+  ticketNotReissued: -30,
+  transactionStuck: -20,
+  partnerUnresolved: -25, partnerRetryLoop: -10,
+  orphanedService: -30,
+  serviceUnfulfillable: -25, serviceUnfulfillablePaid: -10,
+  caseUnworked: -10, caseUnworkedUrgent: -15, caseUnworkedWithCareMissing: -5,
+  commitmentMissed: -15,
+  notificationFailed: -10, notificationFailedDisruption: -25,
+  informationInconsistent: -15,
+  compensationUnassessed: -25,
+  documentCheckOutdated: -40,
+  missedConnectionUnprotected: -30,
+  airlineCausedFee: -15,
+  repeatChase: -3,
 };
 
 /** Base points for one event before memory is applied. Returns factors that sum to the impact. */
@@ -47,11 +82,16 @@ export function basePoints(e) {
     case 'ANCILLARIES_AT_BOOKING': add(2, `${f.count} ancillaries chosen up front: a personalised trip`); break;
     case 'ANCILLARY_ADDED': add(1, 'Customer bought an extra service: engaged and personalised'); break;
     case 'ANCILLARY_TRANSFERRED': add(CANCELLATION.carriedOver, 'Booked services carried over to the new flight: nothing lost'); break;
-    case 'ANCILLARY_FAILED':
-      if (f.unconfirmed) add(CANCELLATION.lostService * Math.min(f.count || 1, 2), `Booked service left unconfirmed (${(f.services || []).join(', ')})`);
-      else if (f.lostInRebooking) add(CANCELLATION.lostService * Math.min(f.count || 1, 2), `Booked service${f.count > 1 ? 's' : ''} not carried over to the new flight (${(f.services || []).join(', ')})`);
-      else add(-6 * Math.min(f.count || 1, 2), 'Paid service not delivered');
+    case 'ANCILLARY_FAILED': {
+      // the worst service lost sets the cost; a second one adds a little
+      const worst = LOST_SERVICE[f.worst] ?? LOST_SERVICE.standard;
+      const what = (f.services || []).join(', ');
+      if (f.unconfirmed) add(worst, `Booked service left unconfirmed (${what})`);
+      else if (f.lostInRebooking) add(worst, `Booked service${f.count > 1 ? 's' : ''} not carried over to the new flight (${what})`);
+      else add(f.worst === 'paid' ? DEFECT.serviceUnfulfillable : Math.min(worst, LOST_SERVICE.paid), `Booked service not delivered (${what})`);
+      if ((f.count || 1) > 1) add(-3, `${f.count} services affected`);
       break;
+    }
     case 'FLIGHT_DELAY':
     case 'SCHEDULE_CHANGE': {
       add(delayPoints(f.delayMinutes), `Departure moved by ${fmtDuration(f.delayMinutes || 0)}`);
@@ -67,9 +107,15 @@ export function basePoints(e) {
       if (f.noticeHours != null && f.noticeHours >= C.longNoticeHours) add(C.longNotice, 'Cancelled more than two weeks ahead: time to re-plan');
       break;
     }
-    case 'CARE_PROVIDED': add(CANCELLATION.careProvided, 'Hotel, meals or transfers provided while passengers waited'); break;
-    case 'CARE_MISSING': add(CANCELLATION.careMissing, 'Passengers left without hotel or meals while stranded'); break;
-    case 'MISSED_CONNECTION': add(-10, 'Connection missed because of an airline disruption'); break;
+    case 'CARE_PROVIDED': add(CANCELLATION.careProvided + CANCELLATION.careOvernight, 'Hotel, meals or transfers provided while passengers waited'); break;
+    case 'CARE_MISSING':
+      add(CANCELLATION.careMissing, 'Passengers left without hotel or meals while stranded');
+      if (f.strandedAtAirport) add(CANCELLATION.strandedAtAirport, 'They were already checked in and at the airport');
+      break;
+    case 'MISSED_CONNECTION':
+      if (f.unprotected) add(DEFECT.missedConnectionUnprotected, `Connection broken (${f.gapMinutes ?? '?'} min against a ${f.minimumMinutes ?? '?'} min minimum) and the onward flight not protected`);
+      else add(-10, 'Connection missed because of an airline disruption');
+      break;
     case 'SEGMENT_CANCELLED': add(f.involuntary ? -10 : -3, f.involuntary ? 'Segment cancelled involuntarily' : 'Segment cancelled'); break;
     case 'DISRUPTION_WAIVER': add(3, 'Airline offered free changes ahead of a forecast disruption'); break;
     case 'REBOOKED':
@@ -78,7 +124,13 @@ export function basePoints(e) {
         add(C.rebooked, 'Airline moved the passengers to another flight');
         if (f.sameUpdate) add(C.sameUpdate, 'New flight confirmed in the same update as the cancellation: no waiting');
         if (f.rerouted) add(C.rerouted, `Rerouted with an extra stop (${(f.segments || []).join(' + ')})`);
+        if (f.rerouteWithoutChoice) add(C.rerouteImposed, 'Reroute imposed without asking the passenger');
         if (f.unsociable) add(C.unsociable, 'New flight at an unsociable hour');
+        if (f.overnight && !f.careProvided) {
+          const planned = f.sameUpdate && f.cancelNoticeHours != null && f.cancelNoticeHours >= C.plannedNoticeHours;
+          const shortNotice = !planned && (f.cancelNoticeHours == null || f.cancelNoticeHours < C.overnightNoticeHours);
+          add(shortNotice ? C.overnightShortNotice : C.overnightPlanned, shortNotice ? 'Passengers had to wait overnight for the new flight' : 'New flight on the following day, with time to re-plan');
+        }
         break;
       }
       if (f.voluntary && f.underWaiver) add(-3, 'Customer had to change plans because of the forecast disruption');
@@ -90,6 +142,51 @@ export function basePoints(e) {
     case 'GOODWILL_VOUCHER': add(6, 'Goodwill voucher issued for the disruption'); if (f.valid === false) add(-3, 'Voucher no longer valid'); break;
     case 'MEAL_VOUCHER': add(3, 'Meal vouchers for the extended wait'); break;
     case 'COMPENSATION': add(4, 'Compensation issued'); break;
+    // ---- order integrity and servicing ----
+    case 'PAYMENT_FAILED':
+      add(DEFECT.paymentFailed, `Payment failed at ${f.stage || 'authorisation'} (${String(f.status || '').toLowerCase().replace(/_/g, ' ')})`);
+      if (f.afterConfirmation) add(DEFECT.paymentFailedAfterTicketing, 'The ticket had already been issued: the trip is now at risk');
+      break;
+    case 'DUPLICATE_CHARGE': add(DEFECT.duplicateCharge, 'Customer charged twice for the same thing'); break;
+    case 'DENIED_BOARDING':
+      if (f.involuntary === false) add(DEFECT.deniedBoardingVoluntary, 'Passenger volunteered their seat: compensated choice');
+      else {
+        add(DEFECT.deniedBoarding, 'Passenger denied boarding against their will');
+        if (f.checkedIn) add(DEFECT.deniedBoardingCheckedIn, 'Turned away after checking in');
+      }
+      break;
+    case 'CABIN_DOWNGRADE': add(DEFECT.cabinDowngrade, 'Moved to a lower cabin than booked, without consent'); break;
+    case 'EQUIPMENT_CHANGE':
+      add(DEFECT.equipmentChange, 'Aircraft changed: seats and onboard product may not match what was sold');
+      if (f.carrier) add(DEFECT.carrierChange, 'Now operated by a different airline');
+      break;
+    case 'FARE_CONDITIONS_WORSENED': {
+      const n = Math.min(Math.max((f.changes || []).length, 1), DEFECT.fareWorsenedMax);
+      add(DEFECT.fareWorsenedPerChange * n, `Fare conditions worsened without the customer's choice (${(f.changes || ['conditions']).join(', ')})`);
+      break;
+    }
+    case 'NO_ALTERNATIVE_OFFERED': add(DEFECT.noAlternative, 'No new flight or refund offered after the cancellation'); break;
+    case 'TICKET_NOT_REISSUED': add(DEFECT.ticketNotReissued, 'No valid ticket for the flight the passenger now holds: check-in will fail'); break;
+    case 'TRANSACTION_STUCK': add(DEFECT.transactionStuck, 'Order change left half done'); break;
+    case 'PARTNER_UNRESOLVED':
+      add(DEFECT.partnerUnresolved, f.dataQuality ? 'Bad passenger data blocks fulfilment by a partner' : 'Partner never confirmed the booked service');
+      if (f.retryLoop) add(DEFECT.partnerRetryLoop, `Retried ${f.attempts ?? 'many'} times with no escalation`);
+      break;
+    case 'ORPHANED_SERVICE': add(DEFECT.orphanedService, 'Booked services attached to no flight on this order'); break;
+    case 'SERVICE_UNFULFILLABLE':
+      add(DEFECT.serviceUnfulfillable, f.undeliveredAfterTravel ? 'Paid service never delivered, and nothing raised' : 'Service sold that the flight cannot deliver');
+      if (f.paid && !f.undeliveredAfterTravel) add(DEFECT.serviceUnfulfillablePaid, 'The customer paid extra for it');
+      break;
+    case 'CASE_UNWORKED':
+      if (f.withCareMissing) add(DEFECT.caseUnworkedWithCareMissing, 'The care case was never picked up (scored mainly on the missing care)');
+      else add(f.urgent ? DEFECT.caseUnworkedUrgent : DEFECT.caseUnworked, `${f.urgent ? 'Urgent work' : 'Work'} item left unassigned`);
+      break;
+    case 'COMMITMENT_MISSED': add(DEFECT.commitmentMissed, 'A promise made to the customer was not kept'); break;
+    case 'NOTIFICATION_FAILED': add(f.disruption ? DEFECT.notificationFailedDisruption : DEFECT.notificationFailed, f.disruption ? 'Customer never told about the disruption' : 'Message never reached the customer'); break;
+    case 'INFORMATION_INCONSISTENT': add(DEFECT.informationInconsistent, 'Customer given conflicting information'); break;
+    case 'COMPENSATION_UNASSESSED': add(DEFECT.compensationUnassessed, 'Compensation owed for the disruption was never assessed'); break;
+    case 'COMPENSATION_DUPLICATE': add(0, 'Compensation paid twice: a cost to the airline, no harm to the customer'); break;
+    case 'DOCUMENT_CHECK_OUTDATED': add(DEFECT.documentCheckOutdated, 'Rerouted without checking the travel documents the new route needs'); break;
     case 'ORDER_CANCELLED':
       if (f.afterCarrierCancellation) add(0, 'Trip given up after the airline cancelled the flight (scored on the cancellation)');
       else add(f.voluntary ? 0 : -15, f.voluntary ? 'Customer chose to cancel: neutral' : 'Carrier cancelled the order');
@@ -102,7 +199,7 @@ export function basePoints(e) {
       else if (f.fullEntitlement) add(CANCELLATION.refundFull, 'Full entitlement refunded');
       break;
     case 'CHANGE_FEE_CHARGED':
-      if (f.airlineCaused) add(-8, 'Customer charged for a change the airline caused');
+      if (f.airlineCaused) add(DEFECT.airlineCausedFee, 'Customer charged for a change the airline caused');
       else add(-2, 'Change fee charged');
       break;
     case 'REFUND_OVERDUE': add(CANCELLATION.refundOverdue, `Refund not paid by the promised date${f.committedBy ? ` (${f.committedBy})` : ''}`); break;
@@ -115,6 +212,7 @@ export function basePoints(e) {
       add(-1, 'Customer had to contact the airline');
       if (f.callIndex >= 2) add(-Math.min(f.callIndex - 1, 2), `Repeat contact (call #${f.callIndex})`);
       if (f.chasing) add(-1, 'Customer was chasing a status update');
+      if (f.chasing && f.callIndex >= 2) add(DEFECT.repeatChase, 'Still unresolved after earlier contact');
       if (f.negativeSentiment) add(-3, 'Customer was frustrated');
       if (f.positiveSentiment) add(1, 'Customer expressed satisfaction');
       break;

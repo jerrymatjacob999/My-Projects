@@ -43,6 +43,42 @@ is KPI 1, **Golden-set agreement**.
 * `expectedScore` (0–100) and `order` (the order history JSON) are required. Instead of embedding
   `order`, a case can name a `"file"`: upload the order files together with the golden set, or keep
   them next to it for the CLI (or pass `--orders <folder>`).
+* Each order must be a versioned order history like the sample orders:
+  `changeGroup[].changeOperationGroup[]`, with `orderVersionNumber` and `changeOperation[].new.order`.
+  A flat change log (`changeGroup[]` of `{ changeGroupId, changes[] }`) gives the scorer no events to
+  read, so it is refused when the set is loaded, rather than scored at the 80 baseline. An order
+  that reaches a run in the wrong shape is recorded as not scored, with no model or judge call.
+  Convert such orders first (see below).
+
+### Orders kept as a flat change log
+
+`node eval/convert.mjs <golden-set.json | order.json | folder> [--out <file or folder>]` (or
+`npm run eval:convert -- …`) converts them to versioned histories. On the Evaluation page, loading a
+golden set with such orders shows **Convert to versioned histories and load**; then use **Download as
+golden set** to keep the converted file. A golden set keeps its cases, agreed scores and notes; only
+the orders change.
+
+The conversion is mechanical and the same for every order. It never reads a scenario, label, agreed
+score or case note. Earlier values are rebuilt from each change's `oldValue`.
+
+* **Mapped to fields the scorer reads:**
+  * flights cancelled by the carrier, schedule changes and delays
+  * rebooking onto a replacement flight
+  * booked services that were cancelled, dropped or not delivered
+  * ancillaries bought and change fees charged
+  * refunds, including a refund still unpaid after its committed date when the order was retrieved
+  * compensation, coupons flown, an outstanding balance, and customer contacts from servicing cases
+* **Mapped to the order's own lists:** payments become `paymentFunctions` and tickets become
+  `tickets` (coupons keyed by `flightSegmentID`), with the production field names and statuses.
+* **Mapped to record lists:** boarding, partner messages, notifications, servicing cases with their
+  commitments, exceptions, transactions, connections, document checks and channel views. Production
+  orders say the same things with `attributeExtensions` flags and notes; both are read (see
+  [What the scorer reads](#what-the-scorer-reads)).
+* **Mapped to extensions:** fare conditions (cabin, brand, refundability, change fee, bags) on each
+  flight item, aircraft, cabin seat types and operating carrier changes on segments, and the seat
+  type a seat product promises.
+* **Snapshot at retrieval:** the order as it stood when it was retrieved is added as a last version,
+  so problems still open at that time (an unpaid refund, an unworked case) are visible.
 * `tolerance` is how far the score may be from the agreed score and still pass. It defaults to the
   set's `tolerance`, or 5 points.
 * `label` is optional. Without it, an agreed score below 70 counts as a bad experience (FAILURE), so
@@ -78,6 +114,58 @@ average miss of **5 points** or less (warn up to 8). You can change them in step
 `eval/golden/sample-golden.json` is a sample built from the 5 bundled orders. **Its agreed scores
 are examples only:** replace them with the scores your team agrees. `eval/golden/template.json` is
 the empty template.
+
+## What the scorer reads
+
+Besides flights, services, refunds, fees and notes, the scorer reads these signals. Each becomes an
+event with evidence paths into the history. A defect reported when it happened is not reported again
+when the order is last seen.
+
+| Defect | Production flag or record | Converted change log |
+|---|---|---|
+| Payment failed | `paymentFunctions[].paymentStatus` DECLINED, AUTHORIZATION_EXPIRED, SETTLEMENT_FAILED; `ticketedBeforeSettlementInd` | same |
+| Charged twice | `paymentFunctions[].attributeExtensions.retryOfPaymentId`, both SETTLED | same |
+| Ticket not reissued | an active, unflown flight with no open coupon in `tickets` | same |
+| Denied boarding | service item `serviceStatus` DENIED_BOARDING, `deniedBoardingTypeCode`, `checkedInInd` | `boardingStatuses` |
+| Cabin downgrade | `involuntaryDowngradeInd` without `passengerConsentInd` | fare conditions cabin |
+| Fare conditions worse | `allowanceReducedInd`; fare component `repricedDuringInvoluntaryRebookInd` not notified | fare conditions |
+| Missed connection | `connectionBrokenInd` | `connections` and arrival times |
+| Overnight or unsociable rebook | `overnightRebookInd`, `unsociableHourInd`, `hotelOfferedInd`, or the airport local times | local times |
+| Service not delivered | `UNABLE_TO_FULFIL`, `fulfilmentFailureReasonCode`; a paid extra still open after the journey was flown | seat type on the aircraft |
+| Service attached to no flight | `travellerActiveInOrderInd` false, `expectedOrderRefId` | `externalOrderRef`, missing parent |
+| Partner never confirmed | `slaBreachedInd`, `fulfilmentStatus` UNKNOWN, `retryCount`, `escalatedInd`; traveller `formatValidInd` false | `partnerMessages`, frequent-flyer status |
+| Change left half done | order `transactionState` PARTIALLY_APPLIED or FAILED | `transactions`, processing state |
+| Customer not told | `passengerNotifiedInd` false on a schedule change | `notifications` |
+| Compensation not assessed | `compensationAssessedInd` false | flown with arrival 3h+ late |
+| Compensation paid twice | same `eventReference` again without `priorPayoutCheckPerformedInd` | same reason twice |
+| Documents not rechecked | `transitDocumentCheckPerformedInd` false | `documentChecks` older than the reroute |
+| Queue not worked, promise missed, message undelivered, conflicting answers, bad passenger data | operational and call notes | `servicingCases`, `exceptions`, `notifications`, `channelViews` |
+
+Times in production orders are UTC with the airport offset in `timeZone`; overnight and unsociable
+hours are judged in local time. Note-based rules match common operational phrasing. A model reads the
+notes as written, so it can catch wording the rules miss.
+
+### Calibration
+
+The offline points use severity tiers (`DEFECT`, `LOST_SERVICE` and `CANCELLATION` in
+`js/heuristic.js`): minor about −5, moderate −10 to −15, major −20 to −25, critical −30 and over. The
+anchor is the golden set's "flight cancelled and rebooked next day = 45". An overnight wait costs
+points only when nothing was done about it: hotel and meals, or days of notice with the new flight
+confirmed at once, keep a cancellation Good.
+
+Measured with the offline engine:
+
+| Check | Before | After |
+|---|---|---|
+| "What went wrong" golden set, 41 cases: within ±5 of the agreed score | 1 | 18 |
+| … within ±10 | 4 | 35 |
+| … average miss | 26.3 | 6.0 |
+| 1,000 synthetic production orders: failures scored below 70 | 386 of 820 | 736 of 820 |
+| … no-fault controls wrongly scored below 70 | 1 of 180 | 12 of 180 |
+
+The points were fitted on the 41-case golden set, so its figures flatter the scorer. The 1,000-order
+set was used only to check that the rules read production flags and that controls stay Good. A
+golden set the scorer was not tuned on is the honest measure: keep some agreed cases aside.
 
 ## Evaluation page (UI)
 

@@ -30,7 +30,7 @@ test('schedule change beyond threshold -> missed connection -> rebook -> repeat 
   assert.deepEqual(calls.map((c) => c.facts.callIndex), [1, 2, 3]);
   assert.equal(calls[0].facts.negativeSentiment, true);
   const r = scoreHeuristic(tl);
-  assert.equal(r.band, 'Fair');
+  assert.equal(r.band, 'Poor', 'the agreed golden score for this order is 45');
 });
 
 test('goodwill voucher after delay', () => {

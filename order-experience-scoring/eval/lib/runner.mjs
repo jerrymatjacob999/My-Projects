@@ -8,6 +8,7 @@ import { PERTURBATIONS } from './perturb.mjs';
 import { judgeOne } from './judge.mjs';
 import { rng } from './stats.mjs';
 import { makeRedactor } from '../../js/privacy.js';
+import { orderFormatProblem } from '../../js/util.js';
 
 async function pool(items, concurrency, fn) {
   let i = 0;
@@ -88,6 +89,9 @@ export async function runEval({ dataset, rows, engine, trials = 3, perturb = [],
     const o = byId.get(k.row.orderId);
     try {
       const { history, summary } = await load(k.row);
+      // an order the extractor cannot read would score the 80 baseline: record it as not scored, with no model call
+      const problem = orderFormatProblem(history);
+      if (problem) throw new Error(`not scored, ${problem}`);
       if (k.kind === 'trial') {
         const rec = trialRecord(history, await engine.score(history), { rationales: k.t === 0 && !!judge });
         o.trials[k.t] = rec;

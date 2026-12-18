@@ -51,7 +51,7 @@ test('a golden set is validated and turned into rows', () => {
   assert.equal(g2.rows[0].orderId, order.orderId);
   assert.equal(g2.rows[0].tolerance, 5);
   // the template is a valid golden-set shape but its placeholder order is rejected
-  assert.match(parseGolden(goldenTemplate()).errors[0], /no changes/);
+  assert.match(parseGolden(goldenTemplate()).errors[0], /changeGroup list is empty/);
 });
 
 test('index CSV rows can carry agreed scores', () => {
@@ -75,29 +75,29 @@ test('a golden run reports agreement per order and per scenario, without showing
   const g = report.kpis.find((k) => k.id === 'golden');
   assert.equal(g.n, 1);
   assert.equal(g.main, true);
-  // offline scores 51, 70, 83, 86, 88 against agreed 45, 62, 78, 82, 88
+  // offline scores 48, 70, 83, 86, 88 against agreed 45, 62, 78, 82, 88
   const byId = Object.fromEntries(g.cases.map((c) => [c.caseId, c]));
-  assert.deepEqual([byId['SCHED-01'].actual, byId['SCHED-01'].error, byId['SCHED-01'].within], [51, 6, false]);
+  assert.deepEqual([byId['SCHED-01'].actual, byId['SCHED-01'].error, byId['SCHED-01'].within], [48, 3, true]);
   assert.deepEqual([byId['CLEAN-01'].error, byId['CLEAN-01'].within, byId['CLEAN-01'].trialsWithin], [0, true, 2]);
-  assert.equal(g.metrics.within, 3);
-  assert.equal(g.metrics.withinToleranceRate, 0.6);
-  assert.equal(g.metrics.tooHigh, 2);
+  assert.equal(g.metrics.within, 4);
+  assert.equal(g.metrics.withinToleranceRate, 0.8);
+  assert.equal(g.metrics.tooHigh, 1);
   assert.equal(g.metrics.tooLow, 0);
-  assert.equal(g.metrics.meanAbsError, 4.6);
-  assert.equal(g.status, 'fail');
+  assert.equal(g.metrics.meanAbsError, 4);
+  assert.equal(g.status, 'warn');
   assert.equal(g.cases[0].caseId, 'DELAY-01', 'biggest miss first');
   assert.equal(g.byScenario.length, 5);
   assert.equal(report.meta.golden.name, 'Sample golden set (5 bundled orders)');
-  assert.equal(report.findings[0].id, 'golden');
-  assert.match(report.findings[0].text, /2 orders scored too high: the score is too generous/);
-  assert.match(report.summary.headline, /^3 of 5 orders in the golden set scored within ±5 points/);
+  const goldenFinding = report.findings.find((f) => f.id === 'golden');
+  assert.match(goldenFinding.text, /^1 order scored too high: the score is too generous/);
+  assert.match(report.summary.headline, /^4 of 5 orders in the golden set scored within ±5 points/);
 
   const html = renderHtml(report);
   assert.match(html, /id="kpi-golden"/);
   assert.match(html, /DELAY-01/);
   assert.match(html, /golden set Sample golden set/);
   assert.ok(!/\bNaN\b|undefined/.test(html));
-  assert.match(renderMarkdown(report), /## Golden set: Sample golden set[\s\S]*\| SCHED-01 \| SCHED \| 45 ±5 \| 51 \| \+6 \| too high \|/);
+  assert.match(renderMarkdown(report), /## Golden set: Sample golden set[\s\S]*\| DELAY-01 \| DELAY \| 62 ±5 \| 70 \| \+8 \| too high \|/);
 
   // a failed call is "not scored", not a miss
   run.orders[0].trials = [{ error: 'boom', latencyMs: 0 }];
@@ -145,4 +145,45 @@ test('the CLI runs a golden set and prints the misses', () => {
   const run = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(run.meta.golden.name, 'CLI set');
   assert.throws(() => openGolden(path.join(dir, 'nope.json')), /not found/);
+});
+
+// A flat change log also has a "changeGroup" list but no order versions: before this check every such
+// order went through the scorer with an empty timeline and came back at the 80 baseline.
+const flatLog = () => ({
+  orderId: 'XA-ORD-1', orderVersion: 3, orderStatus: 'CANCELLED',
+  changeGroup: [
+    { changeGroupId: 'CG-001', orderVersion: 1, reasonCode: 'BOOKING', changes: [{ action: 'ADD', entity: 'SEGMENT', entityId: 'SEG1' }] },
+    { changeGroupId: 'CG-002', orderVersion: 2, reasonCode: 'CANCELLATION', changes: [{ action: 'UPDATE', entity: 'SEGMENT', entityId: 'SEG1', field: 'status', oldValue: 'CONFIRMED', newValue: 'CANCELLED' }] },
+  ],
+});
+
+test('orders in a flat change-log shape are refused with an explanation, not scored at the baseline', async () => {
+  const { orderFormatProblem } = await import('../js/util.js');
+  const good = sampleDoc().cases[0].order;
+  assert.equal(orderFormatProblem(good), null);
+  assert.match(orderFormatProblem(flatLog()), /flat change log/);
+  assert.match(orderFormatProblem({ changeGroup: [{ changeOperationGroup: [{ orderVersionNumber: 1 }] }] }), /no order versions/);
+
+  const g = parseGolden({ cases: [{ caseId: 'OK', expectedScore: 50, order: good }, { caseId: 'FLAT', expectedScore: 40, order: flatLog() }] });
+  assert.deepEqual(g.rows.map((r) => r.orderId), ['OK']);
+  assert.equal(g.errors.length, 1);
+  assert.match(g.errors[0], /FLAT.*flat change log/);
+  assert.match(g.formatHelp, /changeOperationGroup/);
+  assert.equal(parseGolden({ cases: [{ caseId: 'OK', expectedScore: 50, order: good }] }).formatHelp, '');
+
+  // the runner never sends an unreadable order to the model or the judge: it is recorded as not scored
+  let calls = 0;
+  const engine = { score: async () => { calls++; return { score: 80, events: [], model: 'x', usage: {} }; } };
+  const judgeCalls = [];
+  const rows = [{ file: 'f.json', orderId: 'FLAT', label: 'FAILURE', expectedScore: 40, tolerance: 5 }];
+  const run = await runEval({
+    dataset: { load: async () => flatLog() }, rows, engine, trials: 2, perturb: ['rename'],
+    judge: { settings: {} }, fetchImpl: async (...a) => { judgeCalls.push(a); throw new Error('judge must not be called'); },
+  });
+  assert.equal(calls, 0);
+  assert.equal(judgeCalls.length, 0);
+  assert.ok(run.orders[0].trials.every((t) => /not scored, it is a flat change log/.test(t.error)));
+  const gk = computeReport(run, { expectations: EXP }).kpis.find((k) => k.id === 'golden');
+  assert.equal(gk.metrics.notScored, 1);
+  assert.equal(gk.metrics.scored, 0);
 });

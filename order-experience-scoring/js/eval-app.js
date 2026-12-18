@@ -9,7 +9,8 @@ import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
 import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { parseGolden, buildGolden, goldenTemplate, DEFAULT_TOLERANCE } from '../eval/lib/golden.mjs';
-import { bandFor } from './util.js';
+import { isChangeLog, convertChangeLog, convertGoldenSet } from '../eval/lib/changelog-convert.mjs';
+import { bandFor, orderFormatProblem } from './util.js';
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic } from './heuristic.js';
 import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels, endpointProblem, effortFor, CLAUDE_MODELS } from './llm.js';
@@ -99,9 +100,9 @@ async function loadZip(file) {
 /** A golden set (JSON with a "cases" list) plus any order files its cases refer to. */
 function goldenDataset(doc, fileName, orderFiles = new Map()) {
   const g = parseGolden(doc, { files: orderFiles, threshold: S.strategy?.expectations?.decisionThreshold ?? 70, fileName });
-  if (!g.rows.length) throw new Error(`${fileName}: no usable cases. ${g.errors.slice(0, 5).join(' ')}`);
+  if (!g.rows.length) throw new Error(`${fileName}: no usable cases. ${g.errors.slice(0, 3).join(' ')}${g.errors.length > 3 ? ` (and ${g.errors.length - 3} more)` : ''}${g.formatHelp ? ` ${g.formatHelp}` : ''}`);
   const notes = [...g.notes];
-  if (g.errors.length) notes.push(`${g.errors.length} case(s) were skipped: ${g.errors.slice(0, 4).join(' ')}${g.errors.length > 4 ? ' …' : ''}`);
+  if (g.errors.length) notes.push(`${g.errors.length} case(s) were skipped: ${g.errors.slice(0, 4).join(' ')}${g.errors.length > 4 ? ' …' : ''}${g.formatHelp ? ` ${g.formatHelp}` : ''}`);
   return { name: g.name, rows: g.rows, load: async (r) => g.orders.get(r.file), hasIndex: true, golden: { name: g.name, description: g.description, tolerance: g.tolerance, file: fileName }, notes };
 }
 const looksGolden = (doc) => (Array.isArray(doc?.cases) || (Array.isArray(doc) && doc.length && doc.every((c) => c && typeof c === 'object' && ('expectedScore' in c || 'expected' in c))));
@@ -114,6 +115,20 @@ async function loadGoldenFiles(files) {
   const gold = parsed.find((p) => looksGolden(p.doc));
   if (!gold) throw new Error('None of these files is a golden set: it needs a "cases" list, each case with an "expectedScore" and the "order". Download the template to see the format.');
   const orderFiles = new Map(parsed.filter((p) => p !== gold).map((p) => [p.f.name, p.doc]));
+  // orders kept as a flat change log cannot be scored; offer to convert them to versioned histories
+  const cases = Array.isArray(gold.doc) ? gold.doc : gold.doc.cases;
+  const flat = cases.filter((c) => isChangeLog(c?.order || c?.history)).length + [...orderFiles.values()].filter(isChangeLog).length;
+  if (flat) {
+    const e = new Error(`${flat} of the orders in ${gold.f.name} are flat change logs (changeGroup entries with changeGroupId and changes[]). The scorer reads versioned order histories, so these orders would give it no events and all score the 80 baseline.`);
+    e.convert = () => {
+      const r = convertGoldenSet(gold.doc);
+      const files = new Map([...orderFiles].map(([k, v]) => [k, isChangeLog(v) ? convertChangeLog(v) : v]));
+      const ds = goldenDataset(r.doc, gold.f.name, files);
+      ds.notes.unshift(`${flat} order(s) were converted from a flat change log to versioned order histories${r.failed.length ? ` (${r.failed.length} could not be: ${r.failed.slice(0, 2).join(' ')})` : ''}. The conversion is mechanical and never reads the scenario, agreed score or notes: changes become the fields and records the scorer reads (payments, tickets, partner messages, servicing cases and the like). Use "Download as golden set" to keep or review the converted orders.`);
+      return ds;
+    };
+    throw e;
+  }
   return goldenDataset(gold.doc, gold.f.name, orderFiles);
 }
 
@@ -140,7 +155,8 @@ async function loadFiles(files, name) {
   for (const f of jsons) {
     try {
       const h = JSON.parse(await f.text());
-      if (!h?.changeGroup) { notes.push(`${f.name} is not an order history and was skipped.`); continue; }
+      const problem = orderFormatProblem(h);
+      if (problem) { notes.push(`${f.name} was skipped: ${problem}`); continue; }
       rows.push({ file: f.name, orderId: h.orderId || f.name.replace(/\.json$/i, ''), label: 'UNLABELED', scenarioId: '' });
     } catch { notes.push(`${f.name} is not valid JSON and was skipped.`); }
   }
@@ -166,7 +182,8 @@ async function setDataset(promise) {
     updatePlan();
   } catch (e) {
     S.dataset = null;
-    $('#dataSummary').innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    $('#dataSummary').innerHTML = `<p class="err">${esc(e.message)}</p>${e.convert ? '<p><button type="button" class="btn" id="convertChangeLog">Convert to versioned histories and load</button></p>' : ''}`;
+    if (e.convert) $('#convertChangeLog').addEventListener('click', () => setDataset(Promise.resolve().then(e.convert)));
     $('#labelTable').innerHTML = '';
     $('#goldenTools').innerHTML = '';
     updatePlan();

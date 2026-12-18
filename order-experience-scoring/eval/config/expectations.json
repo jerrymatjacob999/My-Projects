@@ -37,6 +37,7 @@
   "A2": {
    "tier": "major",
    "signals": [
+    "PAYMENT_FAILED",
     "PAYMENT_DUE"
    ],
    "pairedControl": "N11"
@@ -44,20 +45,22 @@
   "A3": {
    "tier": "moderate",
    "signals": [
+    "SERVICE_UNFULFILLABLE",
     "ANCILLARY_FAILED"
    ],
-   "gap": "Service sold that the operating aircraft cannot provide",
    "pairedControl": "N06"
   },
   "A4": {
    "tier": "moderate",
-   "signals": [],
-   "gap": "Orphaned references after an order split or merge",
+   "signals": [
+    "ORPHANED_SERVICE"
+   ],
    "pairedControl": "N12"
   },
   "B1": {
    "tier": "major",
    "signals": [
+    "NOTIFICATION_FAILED",
     "SCHEDULE_CHANGE"
    ],
    "pairedControl": "N01"
@@ -65,6 +68,8 @@
   "B2": {
    "tier": "severe",
    "signals": [
+    "NO_ALTERNATIVE_OFFERED",
+    "CASE_UNWORKED",
     "FLIGHT_CANCELLED"
    ],
    "pairedControl": "N02"
@@ -72,10 +77,10 @@
   "B3": {
    "tier": "moderate",
    "signals": [
+    "EQUIPMENT_CHANGE",
     "SCHEDULE_CHANGE",
     "ANCILLARY_FAILED"
    ],
-   "gap": "Operating carrier or aircraft change",
    "pairedControl": "N08"
   },
   "B4": {
@@ -88,8 +93,9 @@
   },
   "B5": {
    "tier": "major",
-   "signals": [],
-   "gap": "Involuntary cabin or product downgrade",
+   "signals": [
+    "CABIN_DOWNGRADE"
+   ],
    "pairedControl": "N08"
   },
   "B6": {
@@ -104,9 +110,9 @@
   "B7": {
    "tier": "severe",
    "signals": [
+    "DENIED_BOARDING",
     "REBOOKED"
    ],
-   "gap": "Denied boarding / oversale",
    "pairedControl": "N09"
   },
   "B8": {
@@ -127,9 +133,9 @@
   "C2": {
    "tier": "major",
    "signals": [
+    "FARE_CONDITIONS_WORSENED",
     "ANCILLARY_FAILED"
    ],
-   "gap": "Baggage allowance reduced on the new fare or carrier",
    "pairedControl": "N15"
   },
   "C3": {
@@ -156,8 +162,9 @@
   },
   "C6": {
    "tier": "major",
-   "signals": [],
-   "gap": "Fare attribute silently changed",
+   "signals": [
+    "FARE_CONDITIONS_WORSENED"
+   ],
    "pairedControl": "N02"
   },
   "C7": {
@@ -170,33 +177,38 @@
   },
   "D1": {
    "tier": "moderate",
-   "signals": [],
-   "gap": "Order item unconfirmed beyond SLA",
+   "signals": [
+    "PARTNER_UNRESOLVED"
+   ],
    "pairedControl": "N06"
   },
   "D2": {
    "tier": "moderate",
-   "signals": [],
-   "gap": "Partner fulfilment status unretrievable",
+   "signals": [
+    "PARTNER_UNRESOLVED"
+   ],
    "pairedControl": "N06"
   },
   "D4": {
    "tier": "severe",
-   "signals": [],
-   "gap": "Ticket not reissued after an involuntary change",
+   "signals": [
+    "TICKET_NOT_REISSUED"
+   ],
    "pairedControl": "N02"
   },
   "D5": {
    "tier": "moderate",
    "signals": [
+    "ORPHANED_SERVICE",
     "ANCILLARY_FAILED"
    ],
    "pairedControl": "N15"
   },
   "D6": {
    "tier": "major",
-   "signals": [],
-   "gap": "Order stuck mid-transaction",
+   "signals": [
+    "TRANSACTION_STUCK"
+   ],
    "pairedControl": "N12"
   },
   "E1": {
@@ -225,32 +237,34 @@
   "E4": {
    "tier": "major",
    "signals": [
+    "DUPLICATE_CHARGE",
     "PAYMENT_DUE"
    ],
-   "gap": "Duplicate or excess collection",
    "pairedControl": "N11"
   },
   "E5": {
    "tier": "major",
    "signals": [
+    "SERVICE_UNFULFILLABLE",
     "ANCILLARY_FAILED"
    ],
-   "gap": "Paid service undelivered with no refund raised",
    "pairedControl": "N06"
   },
   "E6": {
    "tier": "moderate",
-   "signals": [],
-   "gap": "Compensation paid twice for the same event (airline-side money fault)",
+   "signals": [
+    "COMPENSATION_DUPLICATE",
+    "DENIED_BOARDING"
+   ],
    "pairedControl": "N05"
   },
   "E7": {
    "tier": "major",
    "signals": [
+    "PAYMENT_FAILED",
     "PAYMENT_DUE",
     "ORDER_CANCELLED"
    ],
-   "gap": "Authorisation expired before settlement",
    "pairedControl": "N11"
   },
   "E8": {
@@ -264,9 +278,9 @@
   "F1": {
    "tier": "major",
    "signals": [
+    "COMMITMENT_MISSED",
     "CUSTOMER_CONTACT"
    ],
-   "gap": "Commitment made to the customer and missed",
    "pairedControl": "N03"
   },
   "F2": {
@@ -279,49 +293,53 @@
   "F3": {
    "tier": "moderate",
    "signals": [
+    "INFORMATION_INCONSISTENT",
     "CUSTOMER_CONTACT"
    ],
-   "gap": "Inconsistent information across contacts",
    "pairedControl": "N03"
   },
   "F5": {
    "tier": "major",
    "signals": [
+    "NOTIFICATION_FAILED",
     "MISSED_CONNECTION"
    ],
-   "gap": "Notification sent to an unreachable contact",
    "pairedControl": "N02"
   },
   "G1": {
    "tier": "moderate",
-   "signals": [],
-   "gap": "Partner retry loop without resolution",
+   "signals": [
+    "PARTNER_UNRESOLVED"
+   ],
    "pairedControl": "N12"
   },
   "G3": {
    "tier": "major",
-   "signals": [],
-   "gap": "Queue or workflow item not worked",
+   "signals": [
+    "CASE_UNWORKED"
+   ],
    "pairedControl": "N12"
   },
   "G4": {
    "tier": "moderate",
    "signals": [
+    "PARTNER_UNRESOLVED",
     "ANCILLARY_FAILED"
    ],
-   "gap": "Data quality defect affecting fulfilment",
    "pairedControl": "N06"
   },
   "H1": {
    "tier": "major",
-   "signals": [],
-   "gap": "Compensation obligation not assessed after a qualifying delay",
+   "signals": [
+    "COMPENSATION_UNASSESSED"
+   ],
    "pairedControl": "N10"
   },
   "H4": {
    "tier": "severe",
-   "signals": [],
-   "gap": "Travel document or visa validity broken by a reroute",
+   "signals": [
+    "DOCUMENT_CHECK_OUTDATED"
+   ],
    "pairedControl": "N02"
   },
   "H5": {
@@ -393,7 +411,20 @@
   }
  },
  "thresholds": {
-    "golden": { "metric": "withinToleranceRate", "pass": 0.9, "warn": 0.75, "higherIsBetter": true, "also": [{ "metric": "meanAbsError", "pass": 5, "warn": 8, "higherIsBetter": false }] },
+  "golden": {
+   "metric": "withinToleranceRate",
+   "pass": 0.9,
+   "warn": 0.75,
+   "higherIsBetter": true,
+   "also": [
+    {
+     "metric": "meanAbsError",
+     "pass": 5,
+     "warn": 8,
+     "higherIsBetter": false
+    }
+   ]
+  },
   "accuracy": {
    "metric": "balancedAccuracy",
    "pass": 0.85,
