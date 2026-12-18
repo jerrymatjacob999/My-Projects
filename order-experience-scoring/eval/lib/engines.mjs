@@ -3,7 +3,7 @@
 
 import { scoreOrder } from '../../js/scorer.js';
 import { resolvePath } from '../../js/util.js';
-import { PROVIDERS } from '../../js/llm.js';
+import { PROVIDERS, endpointProblem } from '../../js/llm.js';
 
 /** USD per million tokens (input, output). Used for cost estimates and actual spend. */
 export const PRICING = {
@@ -40,6 +40,7 @@ export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effo
   const settings = engine === 'offline' ? { provider: 'offline' } : { provider: engine, apiKey, model, effort, maxTokens, baseUrl, authHeader, authPrefix, ...(systemPrompt ? { systemPrompt } : {}) };
   if (engine !== 'offline' && !apiKey && !p.keyOptional) throw new Error(`The ${engine} engine needs an API key${p.env ? ` (${p.env} in the environment for the CLI)` : ''}.`);
   if (engine !== 'offline' && p.needsBaseUrl && !baseUrl) throw new Error(`The ${engine} engine needs an endpoint URL.`);
+  if (engine !== 'offline' && endpointProblem(baseUrl)) throw new Error(endpointProblem(baseUrl));
   return {
     id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model || 'default'}${p.effort ? `/${effort}` : ''}${systemPrompt ? '/custom-prompt' : ''}`,
     settings,

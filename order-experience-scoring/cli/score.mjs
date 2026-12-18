@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { scoreOrder } from '../js/scorer.js';
 import { Store } from '../js/memory.js';
-import { PROVIDERS, listModels, engineLabel } from '../js/llm.js';
+import { PROVIDERS, listModels, endpointProblem, engineLabel } from '../js/llm.js';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(`--${name}`); if (i < 0) return def; const v = args[i + 1]; args.splice(i, 2); return v; };
@@ -48,6 +48,10 @@ if (provider !== 'offline' && !settings.apiKey && !preset.keyOptional) {
 }
 if (preset.needsBaseUrl && !settings.baseUrl) {
   console.error(`--provider ${provider} needs --base-url. ${preset.baseUrlHint || ''}`);
+  process.exit(1);
+}
+if (provider !== 'offline' && endpointProblem(settings.baseUrl)) {
+  console.error(endpointProblem(settings.baseUrl));
   process.exit(1);
 }
 if (wantModels) {

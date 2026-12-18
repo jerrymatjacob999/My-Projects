@@ -20,7 +20,7 @@ export const PROVIDERS = {
   groq: { label: 'Groq', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://api.groq.com/openai/v1', env: 'GROQ_API_KEY', keyHint: 'console.groq.com → API keys' },
   openrouter: { label: 'OpenRouter (many models, one key)', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', keyHint: 'openrouter.ai → Keys' },
   ollama: { label: 'Ollama (local, no key)', api: 'openai', models: [], baseUrl: 'http://localhost:11434/v1', env: 'OLLAMA_API_KEY', keyOptional: true, keyHint: 'No key needed. To call it from the hosted page, start Ollama with OLLAMA_ORIGINS set to this site.' },
-  custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The endpoint base URL (…/v1) or the full …/chat/completions URL' },
+  custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The model API base URL (…/v1) or the full …/chat/completions URL. Not an MCP server address (…/mcp): that gives tools, not a model.' },
   offline: { label: 'Offline heuristic (no model, fallback only)', api: 'offline', models: ['heuristic-v1'] },
 };
 
@@ -70,9 +70,35 @@ export async function callModel(settings, req, fetchImpl = globalThis.fetch) {
   if (!p) throw new Error(`Unknown provider ${settings.provider}`);
   if (!settings.apiKey && !p.keyOptional) throw new Error('API key missing — open Settings.');
   if (p.needsBaseUrl && !settings.baseUrl) throw new Error(`${p.label.split(' (')[0]} needs an endpoint URL — open Settings.`);
+  const bad = endpointProblem(settings.baseUrl);
+  if (bad) throw new Error(bad);
   if (p.api === 'openai' && !settings.model && settings.provider !== 'azure') throw new Error('Choose a model in Settings (use "Load models" to see the ones your key can use).');
   if (p.api === 'anthropic') return callAnthropic(settings, req, fetchImpl);
   return callOpenAI(settings, req, fetchImpl);
+}
+
+/**
+ * Why an endpoint URL cannot be a model API, or '' when it looks usable.
+ * Catches the common mix-up of pasting an MCP server address (a tool server
+ * for AI assistants, e.g. Atlassian Rovo's https://mcp.atlassian.com/v1/mcp)
+ * where a chat-completions endpoint is expected: such a URL always answers 404.
+ */
+export function endpointProblem(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  let u;
+  try { u = new URL(raw); } catch { return 'The endpoint URL is not a valid web address. It should look like https://host/v1.'; }
+  if (!/^https?:$/.test(u.protocol)) return 'The endpoint URL must start with https:// (or http:// for a local server).';
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname.replace(/\/+$/, '').toLowerCase();
+  const isMcp = !/\/chat\/completions$/.test(path) && (/(^|\/)(mcp|sse)$/.test(path) || /\/mcp\//.test(path) || /^mcp\./.test(host));
+  if (isMcp) {
+    const atlassian = /(^|\.)atlassian\.(com|net)$/.test(host);
+    return `${raw} is an MCP server address, not a model API. An MCP server gives an AI assistant tools (such as Jira or Confluence search); it cannot write the scores, and it has no /chat/completions endpoint, so every call returns 404.`
+      + (atlassian ? ' Atlassian has no public API for calling Rovo as a model, so Rovo cannot be used as the scoring engine.' : '')
+      + ' Use a model provider instead (OpenAI, Google Gemini, Azure OpenAI, Mistral, Groq, OpenRouter, Ollama or Anthropic), or your company\'s OpenAI-compatible AI gateway URL (it usually ends in /v1).';
+  }
+  return '';
 }
 
 /** fetch() that explains network failures (often a provider that blocks browser requests). */
@@ -219,7 +245,7 @@ async function callOpenAI(s, req, fetchImpl) {
         if (opt.tools && /tool|function/i.test(msg)) { opt.tools = false; continue; }
       }
       if (res.status === 401 || res.status === 403) throw new Error(`Model API ${res.status}: ${msg || 'the key was rejected'}. Check the API key${PROVIDERS[s.provider]?.customAuth ? ' and the authentication header' : ''}.`);
-      if (res.status === 404) throw new Error(`Model API 404: ${msg || 'not found'}. Check the endpoint URL and the model name.`);
+      if (res.status === 404) throw new Error(`Model API 404: ${msg || 'not found'}. Check the model name, and that the endpoint URL is an OpenAI-compatible model API (it answers POST ${url}); an MCP server or web page address will not work.`);
       lastErr = new Error(`Model API ${res.status}: ${msg}`);
       throw lastErr;
     }
@@ -240,6 +266,8 @@ async function callOpenAI(s, req, fetchImpl) {
 export async function listModels(s, fetchImpl = globalThis.fetch) {
   const p = PROVIDERS[s.provider];
   if (!p || p.api === 'offline') return [];
+  const bad = endpointProblem(s.baseUrl);
+  if (bad) throw new Error(bad);
   if (p.api === 'anthropic') {
     const res = await send(fetchImpl, `${(s.baseUrl || p.baseUrl).replace(/\/$/, '')}/v1/models?limit=100`, { headers: { 'x-api-key': s.apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
     const data = await res.json().catch(() => ({}));

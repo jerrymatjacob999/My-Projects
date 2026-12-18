@@ -2,7 +2,7 @@ import { scoreOrder } from './scorer.js';
 import { Store } from './memory.js';
 import { evaluateFeedback, resolveReview, describeCondition } from './gate.js';
 import { answerQuestion } from './trace.js';
-import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel, isLive, engineLabel, migrateSettings, listModels } from './llm.js';
+import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel, isLive, engineLabel, migrateSettings, listModels, endpointProblem } from './llm.js';
 import { waterfallSvg } from './chart.js';
 import { getVersions, resolvePath, fmtDate } from './util.js';
 import { EVENT_TYPES } from './extractor.js';
@@ -626,13 +626,13 @@ function settingsProblem(s) {
   const p = PROVIDERS[s.provider];
   if (p.api === 'offline') return '';
   if (p.needsBaseUrl && !s.baseUrl) return `${p.label.split(' (')[0]} needs an endpoint URL.`;
-  if (s.baseUrl && !/^https?:\/\//i.test(s.baseUrl)) return 'The endpoint URL must start with https:// (or http:// for a local server).';
+  if (s.baseUrl) { const bad = endpointProblem(s.baseUrl); if (bad) return bad; }
   if (p.api === 'openai' && !s.model && s.provider !== 'azure' && (s.apiKey || p.keyOptional)) return 'Choose a model: type its id or click Load models.';
   return '';
 }
 $('#loadModelsBtn').addEventListener('click', async () => {
   const s = formSettings();
-  const problem = !s.apiKey && !PROVIDERS[s.provider].keyOptional ? 'Enter the API key first.' : PROVIDERS[s.provider].needsBaseUrl && !s.baseUrl ? 'Enter the endpoint URL first.' : '';
+  const problem = !s.apiKey && !PROVIDERS[s.provider].keyOptional ? 'Enter the API key first.' : PROVIDERS[s.provider].needsBaseUrl && !s.baseUrl ? 'Enter the endpoint URL first.' : endpointProblem(s.baseUrl);
   if (problem) { $('#testResult').textContent = `✗ ${problem}`; return; }
   $('#testResult').textContent = 'Loading models…';
   try {

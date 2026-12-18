@@ -10,7 +10,7 @@ import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic } from './heuristic.js';
-import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels } from './llm.js';
+import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels, endpointProblem } from './llm.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -244,7 +244,7 @@ function keyProblem() {
   const p = PROVIDERS[keyEngine()];
   if (!$('#apiKey').value.trim() && !p.keyOptional) return 'Enter a key first.';
   if (p.needsBaseUrl && !$('#baseUrl').value.trim()) return 'Enter the endpoint URL first.';
-  return '';
+  return live() ? endpointProblem($('#baseUrl').value) : '';
 }
 $('#testKey').addEventListener('click', async () => {
   const problem = keyProblem() || (live() && !$('#model').value.trim() && $('#engine').value !== 'azure' ? 'Choose a model first.' : '');

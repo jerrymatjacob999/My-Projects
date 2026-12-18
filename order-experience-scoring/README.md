@@ -70,6 +70,11 @@ Notes for non-Claude providers:
 - **Structured output.** The app asks for a function call. If a model or gateway does not
   support tools, or answers in prose, it retries once asking for plain JSON. Models that need
   `max_completion_tokens` or reject `temperature` are handled automatically.
+- **A model API, not an MCP server.** The endpoint URL must answer OpenAI-style `POST …/chat/completions`
+  requests. An MCP server address (for example Atlassian Rovo's `https://mcp.atlassian.com/v1/mcp`) gives an
+  AI assistant tools such as Jira search; it cannot write scores and would answer every call with 404, so the
+  app refuses it with an explanation. Atlassian has no public API for calling Rovo as a model; use one of the
+  providers above or your company's OpenAI-compatible AI gateway.
 - **Browser access (CORS).** The web page calls the provider directly from your browser. Some
   providers and most company gateways block calls from web pages. **Test connection** then says
   "Could not reach …". Use the command line (below), which has no such limit, or ask the gateway
