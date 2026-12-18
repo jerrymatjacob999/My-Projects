@@ -344,7 +344,7 @@ function sGrounding(k) {
   const m = k.metrics;
   return section(k, `
   <div class="stats">${stat('Evidence paths that resolve', pct(m.groundedRate, 2), `${num(m.evidencePaths, 0)} paths cited`)}${stat('Unresolved paths', m.unresolvedPaths)}${stat('Events with evidence', pct(m.eventsWithEvidence))}${stat('Trials with dropped paths', m.trialsWithDroppedPaths)}${stat('Model events rejected', m.rejectedModelEvents, 'additional events without valid evidence')}${stat('Events the model skipped', m.unscoredEvents)}${stat('Stated total overridden', m.arithmeticOverrides, 'model total ≠ sum of its impacts')}</div>
-  ${k.judge ? `<h3>LLM judge (RAGAS-style faithfulness)</h3><div class="stats">${stat('Explanations with no unsupported claim', pct(k.judge.faithfulness), `${k.judge.n} orders`)}${stat('Unsupported claims', k.judge.claims)}</div>${k.judge.examples.length ? table(['Order', 'Example unsupported claim'], k.judge.examples.map((e) => [esc(e.orderId), esc(e.claim)])) : ''}` : '<p class="note">Add <code>--judge anthropic</code> to the run to grade explanation faithfulness against the ground-truth narrative.</p>'}`);
+  ${k.judge ? `<h3>LLM judge (RAGAS-style faithfulness)</h3><div class="stats">${stat('Explanations with no unsupported claim', pct(k.judge.faithfulness), `${k.judge.n} orders`)}${stat('Unsupported claims', k.judge.claims)}</div>${k.judge.examples.length ? table(['Order', 'Example unsupported claim'], k.judge.examples.map((e) => [esc(e.orderId), esc(e.claim)])) : ''}` : '<p class="note">Turn on the LLM judge (any provider: <code>--judge &lt;provider&gt;</code> on the CLI) to grade explanation faithfulness against the ground-truth narrative.</p>'}`);
 }
 
 function sRobust(k) {
@@ -507,7 +507,7 @@ export function renderHtml(report) {
 <div class="wrap">
 <header><button class="themebtn" type="button">Light / dark</button>
 <h1>Order experience score — evaluation report</h1>
-<div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control${mt.orders - mt.failures - mt.controls ? `, ${num(mt.orders - mt.failures - mt.controls, 0)} unlabelled` : ''}, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.golden ? ` · golden set ${esc(mt.golden.name)} (${mt.golden.cases} orders)` : ''}${mt.baseline ? ` · compared with run ${esc(mt.baseline.name)}` : ''}</div>
+<div class="meta">${esc(mt.name)} · ${esc(mt.engine)} · memory ${esc(mt.memory)} · ${num(mt.orders, 0)} orders (${num(mt.failures, 0)} failure, ${num(mt.controls, 0)} control${mt.orders - mt.failures - mt.controls ? `, ${num(mt.orders - mt.failures - mt.controls, 0)} unlabelled` : ''}, ${mt.scenarios} scenarios) · ${mt.trials} trial(s) per order${mt.judge ? ` · judge ${esc(mt.judgeProvider ? `${mt.judgeProvider}/` : '')}${esc(mt.judge)}` : ''}${mt.golden ? ` · golden set ${esc(mt.golden.name)} (${mt.golden.cases} orders)` : ''}${mt.baseline ? ` · compared with run ${esc(mt.baseline.name)}` : ''}</div>
 <div class="meta">${counts.pass || 0} pass · ${counts.warn || 0} warn · ${counts.fail || 0} fail · ${counts.not_measured || 0} not measured</div>
 <nav class="toc"><a href="#summary">Summary</a><a href="#findings">Findings</a>${report.kpis.map((k) => `<a href="#kpi-${esc(k.id)}">${k.n}. ${esc(k.name)}</a>`).join('')}<a href="#scenarios">All scenarios</a><a href="#method">Method</a></nav>
 </header>

@@ -101,7 +101,11 @@ site). It works in five steps:
    * Which orders: all, a stratified sample of N, or N per scenario.
    * The decision threshold.
    * Robustness edits.
-   * The LLM judge, with its own editable prompt.
+   * The LLM judge, with its own editable prompt. The judge can use **any provider and model**:
+     "Same as scoring" reuses the step 2 provider and key; any other provider gets its own model,
+     key, endpoint and authentication header, with **Load models** and **Test judge**. For example,
+     you can score with Claude Haiku and judge with Claude Sonnet, or score offline and judge with
+     an OpenAI or Gemini model. The judge key is kept in this browser only if you tick Remember.
    * Parallel calls, a budget cap, the drift baseline (a saved run or an uploaded run JSON), the run
      name and the seed.
 4. **KPI definitions.**
@@ -163,7 +167,10 @@ LLM_API_KEY=... node eval/run.mjs --data ds.zip --engine custom --base-url https
   --auth-header X-Api-Key --auth-prefix none --model <model-id> --sample 20 --judge custom --yes
 ```
 
-* Each provider reads its own key variable (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_API_KEY`, …) or `LLM_API_KEY`. `--judge <provider>` runs the judge on any provider; on the same provider as `--engine` it reuses the endpoint and model. List prices are known only for Claude, so other providers show a $0 estimate and `--budget-usd` cannot stop them.
+* Each provider reads its own key variable (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `AZURE_OPENAI_API_KEY`, …) or `LLM_API_KEY`.
+* `--judge <provider>` runs the judge on any provider, with `--judge-model`. On the same provider as `--engine` it reuses the endpoint and model. For another provider, `--judge-base-url`, `--judge-auth-header` and `--judge-auth-prefix` set its endpoint. Its key comes from that provider's variable or `JUDGE_API_KEY`. For example: `JUDGE_API_KEY=... node eval/run.mjs --golden g.json --engine anthropic --model claude-haiku-5-5 --judge openai --judge-model <model-id> --yes`.
+* The judge sees placeholders instead of passenger names, e-mails and order numbers, like the scorer.
+* List prices are known only for Claude, so other providers show a $0 estimate and `--budget-usd` cannot stop them.
 
 * A paid run does not start without `--yes`. `--budget-usd` stops new calls once the spend estimated from real usage reaches the cap.
 * Progress is checkpointed every 25 calls. After an interruption or a budget stop, re-run with `--resume` and the same `--name`.
@@ -218,7 +225,7 @@ one editable file. After an edit, re-run `report.mjs`; no re-scoring is needed.
 * `thresholds`: the pass/warn levels per KPI. `also` adds secondary checks; the worst grade wins.
 * `kpis.<id>` (optional): `{ "enabled": false }` drops a KPI; `name` and `question` relabel it.
 * `customKpis` (optional): `[{ "id": "ck1", "name": "...", "prompt": "what the judge checks", "pass": 0.8, "warn": 0.6 }]`.
-  Scored by the judge (`--judge anthropic`), numbered from 11.
+  Scored by the judge (`--judge <provider>`), numbered after the built-in KPIs.
 * `judgeSystemPrompt` (optional): replaces the judge's system prompt.
 
 `--expectations` also accepts a strategy exported from the Evaluation page. Its judge and scoring

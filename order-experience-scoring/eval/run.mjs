@@ -19,7 +19,12 @@
 //   --sample all|<n>|per-scenario:<k>    stratified sample (default all)
 //   --perturb rename,shift,reid|none     robustness re-scores (default all three)
 //   --judge none|<provider>      RAGAS-style LLM judge on the first trial (default none)
-//   --judge-model <id>           (default: same as --model)
+//   --judge-model <id>           (default: --model when the judge is the --engine provider, else its first preset)
+//   --judge-base-url <url>       judge endpoint, when the judge uses another provider than --engine (azure, custom)
+//   --judge-auth-header <name>   header that carries the judge key (default Authorization)
+//   --judge-auth-prefix <text|none>   text before the judge key (default Bearer)
+//                                The judge key comes from its provider's variable (e.g. OPENAI_API_KEY) or
+//                                JUDGE_API_KEY, then LLM_API_KEY
 //   --concurrency <n>            parallel calls (default 4; offline runs serially)
 //   --budget-usd <x>             stop scheduling calls once estimated spend reaches x
 //   --estimate                   print the plan and cost estimate, call nothing
@@ -74,6 +79,9 @@ export function parseArgs(argv) {
       case '--perturb': { const x = v(); a.perturb = x === 'none' ? [] : x.split(',').map((s) => s.trim()).filter(Boolean); break; }
       case '--judge': a.judge = v(); break;
       case '--judge-model': a.judgeModel = v(); break;
+      case '--judge-base-url': a.judgeBaseUrl = v(); break;
+      case '--judge-auth-header': a.judgeAuthHeader = v(); break;
+      case '--judge-auth-prefix': a.judgeAuthPrefix = v(); break;
       case '--concurrency': a.concurrency = Math.max(1, Number(v())); break;
       case '--budget-usd': a.budgetUsd = Number(v()); break;
       case '--estimate': a.estimate = true; break;
@@ -130,6 +138,7 @@ async function main() {
   if (args.scoringPrompt) args.systemPrompt = fs.readFileSync(args.scoringPrompt, 'utf8');
   else if (expectations.scoringSystemPrompt) args.systemPrompt = expectations.scoringSystemPrompt;
   args.customKpiCount = (expectations.customKpis || []).filter((c) => c.enabled !== false).length;
+  if (args.judge !== 'none' && !args.judgeModel) args.judgeModel = args.judge === args.engine && !args.judgeBaseUrl ? args.model : PROVIDERS[args.judge]?.models[0] || '';
   const est = await estimate({ dataset, rows, args, memory });
 
   const date = new Date().toISOString().slice(0, 10);
@@ -141,7 +150,7 @@ async function main() {
     : `Dataset   ${dataset.index.length} orders in ${path.basename(dataset.source)}; running ${rows.length} (sample: ${args.sample})`);
   for (const n of dataset.notes || []) console.log(`          ${n}`);
   console.log(`Engine    ${args.engine === 'offline' ? 'offline heuristic' : `${args.engine}: ${args.model || '(endpoint default)'}${PROVIDERS[args.engine].effort ? `, effort ${args.effort}` : ''}`}; memory ${memoryLabel}`);
-  console.log(`Plan      ${args.trials} trial(s) per order, perturbations: ${args.perturb.join(', ') || 'none'}, judge: ${args.judge}`);
+  console.log(`Plan      ${args.trials} trial(s) per order, perturbations: ${args.perturb.join(', ') || 'none'}, judge: ${args.judge === 'none' ? 'none' : `${args.judge}${args.judgeModel ? ` ${args.judgeModel}` : ''}`}`);
   if (paid) {
     console.log(`Calls     ${est.scoringCalls} scoring${est.judgeCalls ? ` + ${est.judgeCalls} judge` : ''}`);
     if (args.engine !== 'offline') console.log(`Tokens    ~${est.inputTokensPerCall} in / ~${est.outputTokensPerCall} out per scoring call (output is an assumption${PROVIDERS[args.engine].effort ? ` for effort ${args.effort}` : ''})`);
@@ -153,10 +162,14 @@ async function main() {
   const keyFor = (prov) => (PROVIDERS[prov]?.env && process.env[PROVIDERS[prov].env]) || process.env.LLM_API_KEY || '';
   const conn = { baseUrl: args.baseUrl || '', authHeader: args.authHeader || '', authPrefix: args.authPrefix || '' };
   const engine = makeEngine({ engine: args.engine, model: args.model, effort: args.effort, maxTokens: args.maxTokens, apiKey: keyFor(args.engine), ...conn, memory, systemPrompt: args.systemPrompt });
-  const sameProvider = args.judge === args.engine;
+  const sameProvider = args.judge === args.engine && !args.judgeBaseUrl;
   const judgeModel = args.judgeModel || (sameProvider ? args.model : PROVIDERS[args.judge]?.models[0] || '');
-  const judge = args.judge !== 'none' ? { settings: { provider: args.judge, apiKey: keyFor(args.judge), model: judgeModel, ...(sameProvider ? conn : {}), effort: 'medium', maxTokens: 8000 }, systemPrompt: expectations.judgeSystemPrompt || undefined, customKpis: (expectations.customKpis || []).filter((c) => c.enabled !== false) } : null;
-  if (judge && !judge.settings.apiKey && !PROVIDERS[args.judge].keyOptional) throw new Error(`--judge ${args.judge} needs ${PROVIDERS[args.judge].env || 'LLM_API_KEY'} in the environment.`);
+  const judgeConn = sameProvider ? conn : { baseUrl: args.judgeBaseUrl || '', authHeader: args.judgeAuthHeader || '', authPrefix: args.judgeAuthPrefix || '' };
+  const judgeKey = (sameProvider ? keyFor(args.judge) : process.env.JUDGE_API_KEY || keyFor(args.judge));
+  const judge = args.judge !== 'none' ? { settings: { provider: args.judge, apiKey: judgeKey, model: judgeModel, ...judgeConn, effort: 'medium', maxTokens: 8000 }, systemPrompt: expectations.judgeSystemPrompt || undefined, customKpis: (expectations.customKpis || []).filter((c) => c.enabled !== false) } : null;
+  if (judge && !judge.settings.apiKey && !PROVIDERS[args.judge].keyOptional) throw new Error(`--judge ${args.judge} needs ${PROVIDERS[args.judge].env || 'JUDGE_API_KEY'} (or JUDGE_API_KEY) in the environment.`);
+  if (judge && PROVIDERS[args.judge].needsBaseUrl && !judge.settings.baseUrl) throw new Error(`--judge ${args.judge} needs --judge-base-url (or --base-url when it is also the --engine).`);
+  if (judge && PROVIDERS[args.judge].api === 'openai' && !judge.settings.model && args.judge !== 'azure') throw new Error(`--judge ${args.judge} needs --judge-model.`);
 
   const previous = args.resume && fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null;
   fs.mkdirSync(path.dirname(out), { recursive: true });

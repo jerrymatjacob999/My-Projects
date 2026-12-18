@@ -7,6 +7,7 @@ import { trialRecord, costUsd } from './engines.mjs';
 import { PERTURBATIONS } from './perturb.mjs';
 import { judgeOne } from './judge.mjs';
 import { rng } from './stats.mjs';
+import { makeRedactor } from '../../js/privacy.js';
 
 async function pool(items, concurrency, fn) {
   let i = 0;
@@ -43,7 +44,7 @@ export function runSpend(run) {
 export async function runEval({ dataset, rows, engine, trials = 3, perturb = [], judge = null, concurrency = 1, budgetUsd = Infinity, seed = 7, meta = {}, previous, order = 'trial-major', shouldStop = () => false, yieldEvery = 0, onProgress = () => {}, onCheckpoint = () => {}, fetchImpl }) {
   const run = previous || { meta: {}, orders: [] };
   Object.assign(run.meta, meta, {
-    engine: engine.id, trials, perturbations: perturb, judge: judge ? judge.settings.model : null,
+    engine: engine.id, trials, perturbations: perturb, judge: judge ? judge.settings.model || '(endpoint default)' : null, judgeProvider: judge ? judge.settings.provider : null,
     customKpis: judge?.customKpis?.length ? judge.customKpis : run.meta.customKpis || [], seed, startedAt: run.meta.startedAt || new Date().toISOString(),
   });
   const byId = new Map(run.orders.map((o) => [o.orderId, o]));
@@ -97,9 +98,12 @@ export async function runEval({ dataset, rows, engine, trials = 3, perturb = [],
         o.perturbed[k.p] = rec;
         spent += costUsd(rec.model, rec.usage);
       } else {
-        const trial = o.trials.find((x) => x && !x.error);
-        if (trial) {
-          o.judge = await judgeOne(judge.settings, { row: k.row, summary, trial, systemPrompt: judge.systemPrompt, customKpis: judge.customKpis }, fetchImpl);
+        const found = o.trials.find((x) => x && !x.error);
+        if (found) {
+          // the judge may be another provider: it sees placeholders, not names, e-mails or order numbers
+          const { redact } = makeRedactor(history);
+          const trial = { ...found, summary: redact(found.summary || ''), keyDrivers: (found.keyDrivers || []).map(redact), events: (found.events || []).map(([id, type, impact, why]) => [id, type, impact, why ? redact(why) : why]) };
+          o.judge = await judgeOne(judge.settings, { row: k.row, summary: summary ? redact(summary) : summary, trial, systemPrompt: judge.systemPrompt, customKpis: judge.customKpis }, fetchImpl);
           spent += costUsd(o.judge.model, o.judge.usage);
         }
       }
