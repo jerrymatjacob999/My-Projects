@@ -10,7 +10,8 @@ import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic } from './heuristic.js';
-import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels, endpointProblem } from './llm.js';
+import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels, endpointProblem, effortFor, CLAUDE_MODELS } from './llm.js';
+import { modelPicker } from './model-picker.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -263,16 +264,19 @@ $('#loadModels').addEventListener('click', async () => {
   try {
     const ids = await listModels(connection());
     $('#models').innerHTML = ids.map((m) => `<option value="${esc(m)}"></option>`).join('');
-    if (!$('#model').value.trim() && ids.length) { $('#model').value = ids[0]; readStrategyForm(); updatePlan(); }
+    if (!$('#model').value.trim() && ids.length) $('#model').value = ids[0];
+    modelBox.setOptions(ids); readStrategyForm(); syncEnabled(); updatePlan();
     $('#keyStatus').innerHTML = `<span class="ok">✓ ${ids.length} models available: pick one in the Model box.</span>`;
   } catch (e) { $('#keyStatus').innerHTML = `<span class="err">✗ Could not list models: ${esc(e.message)} You can still type the model id.</span>`; }
 });
 
+const modelBox = modelPicker($('#modelPick'), $('#model'));
 /** Model suggestions and field states for the chosen engine. */
 function syncEngineFields() {
   const engine = $('#engine').value;
   const p = PROVIDERS[engine];
   $('#models').innerHTML = (p.models || []).map((m) => `<option value="${esc(m)}"></option>`).join('');
+  modelBox.setOptions(p.models);
   $('#endpointRow').hidden = !live(engine) || p.api === 'anthropic';
   $('#baseOpt').textContent = p.needsBaseUrl ? `(required) ${p.baseUrlHint || ''}` : `(optional; default ${p.baseUrl || 'none'})`;
   $('#baseUrl').placeholder = p.baseUrl || 'https://…';
@@ -310,7 +314,7 @@ $('#memoryFile').addEventListener('change', async (e) => {
 
 function bindStrategyForm() {
   const st = S.strategy;
-  $('#engine').value = PROVIDERS[st.engine] ? st.engine : 'offline'; syncEngineFields(); $('#model').value = st.model;
+  $('#engine').value = PROVIDERS[st.engine] ? st.engine : 'offline'; syncEngineFields(); modelBox.set(st.model);
   $('#baseUrl').value = st.baseUrl || ''; $('#authHeader').value = st.authHeader || ''; $('#authPrefix').value = st.authPrefix || ''; $('#effort').value = st.effort; $('#memory').value = st.memory;
   $('#trials').value = st.trials; $('#sampleMode').value = st.sampleMode; $('#sampleN').value = st.sampleN;
   $('#threshold').value = st.expectations.decisionThreshold ?? 70;
@@ -343,7 +347,13 @@ function readStrategyForm() {
 
 function syncEnabled() {
   const isLive = live();
-  $('#model').disabled = !isLive; $('#effort').disabled = $('#engine').value !== 'anthropic';
+  modelBox.disabled = !isLive;
+  const claude = $('#engine').value === 'anthropic';
+  const model = $('#model').value.trim();
+  const sent = claude ? effortFor(model, $('#effort').value) : null;
+  const name = CLAUDE_MODELS.find((m) => m.id === model)?.name || model;
+  $('#effort').disabled = !claude || !sent;
+  $('#effortNote').textContent = !claude ? '(Claude only)' : !sent ? `(${name} has no effort setting)` : sent !== $('#effort').value ? `(${name} uses ${sent})` : '';
   $('#scoringPrompt').disabled = !isLive;
   // offline scoring with the LLM judge still needs a Claude key for the judge
   const judgeOnly = !isLive && $('#judge').checked;
@@ -370,12 +380,12 @@ $('#stepEngine').addEventListener('change', async (e) => {
     const prof = live(engine) ? savedProfile(engine) : null;
     syncEngineFields();
     $('#baseUrl').value = prof?.baseUrl || ''; $('#authHeader').value = prof?.authHeader || ''; $('#authPrefix').value = prof?.authPrefix || '';
-    if (live(engine)) $('#model').value = prof?.model || PROVIDERS[engine].models[0] || '';
+    if (live(engine)) modelBox.set(prof?.model || PROVIDERS[engine].models[0] || '');
     $('#judgeModel').value = '';
     readStrategyForm();
     initKey();
   }
-  if (['baseUrl', 'authHeader', 'authPrefix', 'model'].includes(e.target.id) && $('#rememberKey').checked) persistKey();
+  if (['baseUrl', 'authHeader', 'authPrefix', 'model', 'modelPick'].includes(e.target.id) && $('#rememberKey').checked) persistKey();
   readStrategyForm(); syncEnabled();
   if (['memory', 'engine'].includes(e.target.id) || e.target.id === 'scoringPrompt') { await resolveMemory(); S.tokenProbe.tokens = null; }
   updatePlan();

@@ -41,6 +41,25 @@ your Anthropic API key (create one at console.anthropic.com → API keys). Until
 "Connect Claude" banner is shown and the scores are an offline heuristic preview. Once the key
 is saved, every order is scored live, three at a time, starting with the open one.
 
+### Choosing a Claude model (Opus, Sonnet, Haiku)
+
+With **Anthropic Claude** selected, the **Model** list in Settings (and on the Evaluation page)
+offers:
+
+| Model | Use it for | Price per million tokens (in / out) | Effort |
+|---|---|---|---|
+| Claude Opus 5.5 (default) | best scoring quality | $4 / $20 | low–max |
+| Claude Sonnet 5.5 | balanced quality at about half the cost | $2 / $10 | low–max |
+| Claude Haiku 5.5 | fastest and cheapest, for large evaluation runs | $0.10 / $0.50 | low–max |
+| Claude Sonnet 5 | previous Sonnet | $2 / $10 | low–max |
+| Claude Sonnet 4.6 | older Sonnet | $3 / $15 | low, medium, high, max (xhigh is sent as high) |
+| Claude Haiku 4.5 | older Haiku | $1 / $5 | none: sent without effort or thinking |
+
+**Other model id…** takes any other model your key can use, and **Load models** lists them all.
+The Effort note under the list says what the chosen model is actually sent. The Evaluation page
+estimates cost with each model's price, so a Haiku run shows its lower estimate before it starts.
+From the command line: `--model claude-sonnet-5-5` or `--model claude-haiku-5-5`.
+
 ### Use your own LLM (any provider, your own key)
 
 Open **Settings**, pick a **Provider**, paste that provider's API key, choose a model (or click

@@ -3,13 +3,14 @@
 
 import { scoreOrder } from '../../js/scorer.js';
 import { resolvePath } from '../../js/util.js';
-import { PROVIDERS, endpointProblem } from '../../js/llm.js';
+import { PROVIDERS, endpointProblem, CLAUDE_MODELS, effortFor } from '../../js/llm.js';
 
 /** USD per million tokens (input, output). Used for cost estimates and actual spend. */
 export const PRICING = {
   'claude-fable-5-2': [8, 40], 'claude-fable-5-1': [10, 50], 'claude-fable-5': [10, 50],
   'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-opus-4-8': [5, 25],
   'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5],
+  ...Object.fromEntries(CLAUDE_MODELS.map((m) => [m.id, m.price])),
 };
 
 export function costUsd(model, usage) {
@@ -42,7 +43,7 @@ export function makeEngine({ engine = 'offline', model = 'claude-opus-5-5', effo
   if (engine !== 'offline' && p.needsBaseUrl && !baseUrl) throw new Error(`The ${engine} engine needs an endpoint URL.`);
   if (engine !== 'offline' && endpointProblem(baseUrl)) throw new Error(endpointProblem(baseUrl));
   return {
-    id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model || 'default'}${p.effort ? `/${effort}` : ''}${systemPrompt ? '/custom-prompt' : ''}`,
+    id: engine === 'offline' ? 'offline/heuristic-v1' : `${engine}/${model || 'default'}${p.effort && effortFor(model, effort) ? `/${effortFor(model, effort)}` : ''}${systemPrompt ? '/custom-prompt' : ''}`,
     settings,
     async score(history) {
       const t0 = Date.now();
@@ -100,7 +101,7 @@ export const JUDGE_TOKENS = { input: 2500, output: 2500 };
 export function estimateRun({ engine, model, effort = 'high', judgeModel, orders, trials, perturbCount = 0, judge = false, inputTokens = 3000, customKpis = 0 }) {
   const scoringCalls = orders * (trials + perturbCount);
   const judgeCalls = judge ? orders : 0;
-  const out = OUT_TOKENS[effort] || 4000;
+  const out = OUT_TOKENS[engine === 'anthropic' ? effortFor(model, effort) || 'low' : effort] || 4000;
   const [pi, po] = PRICING[model] || [0, 0];
   const [ji, jo] = PRICING[judgeModel || model] || [0, 0];
   const perCallUsd = engine === 'offline' ? 0 : (inputTokens * pi + out * po) / 1e6;

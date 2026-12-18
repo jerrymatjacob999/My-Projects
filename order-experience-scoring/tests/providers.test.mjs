@@ -189,3 +189,42 @@ test('a 404 from a real endpoint explains what the URL must be', async () => {
   await assert.rejects(callModel({ provider: 'custom', apiKey: 'k', model: 'm', baseUrl: 'https://gw.example.com/v1' }, { system: 's', messages: [{ role: 'user', content: 'x' }] }, fetchImpl),
     /OpenAI-compatible model API \(it answers POST https:\/\/gw\.example\.com\/v1\/chat\/completions\)/);
 });
+
+test('Sonnet and Haiku models are offered and each gets settings it accepts', async () => {
+  const { CLAUDE_MODELS, effortFor, modelLabel } = await import('../js/llm.js');
+  const { PRICING, estimateRun } = await import('../eval/lib/engines.mjs');
+  for (const id of ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-haiku-4-5']) {
+    assert.ok(PROVIDERS.anthropic.models.includes(id), id);
+    assert.ok(PRICING[id], `price for ${id}`);
+  }
+  assert.equal(CLAUDE_MODELS.length, PROVIDERS.anthropic.models.length);
+  assert.match(modelLabel('claude-haiku-5-5'), /Claude Haiku 5\.5 — fastest, lowest cost \(\$0\.10 in \/ \$0\.50 out/);
+  assert.equal(modelLabel('gpt-x'), 'gpt-x');
+  assert.equal(effortFor('claude-haiku-5-5', 'xhigh'), 'xhigh');
+  assert.equal(effortFor('claude-sonnet-4-6', 'xhigh'), 'high');
+  assert.equal(effortFor('claude-sonnet-4-6', 'max'), 'max');
+  assert.equal(effortFor('claude-haiku-4-5', 'high'), null);
+
+  const bodies = [];
+  const fetchImpl = async (url, init) => {
+    bodies.push({ headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 }, model: 'm' }), { status: 200 });
+  };
+  const call = (model, effort) => callModel({ provider: 'anthropic', apiKey: 'k', model, effort }, ping, fetchImpl);
+  await call('claude-sonnet-5-5', 'high');
+  await call('claude-haiku-5-5', 'low');
+  await call('claude-sonnet-4-6', 'xhigh');
+  await call('claude-haiku-4-5', 'high');
+  const [sonnet55, haiku55, sonnet46, haiku45] = bodies;
+  assert.deepEqual(sonnet55.body.thinking, { type: 'adaptive' });
+  assert.equal(sonnet55.body.output_config.effort, 'high');
+  assert.equal(sonnet55.body.fallbacks, 'default');
+  assert.equal(haiku55.body.output_config.effort, 'low');
+  assert.equal(haiku55.body.fallbacks, undefined, 'Haiku has no server-side fallback');
+  assert.equal(sonnet46.body.output_config.effort, 'high');
+  assert.equal(haiku45.body.thinking, undefined);
+  assert.equal(haiku45.body.output_config, undefined);
+
+  const est = (model) => estimateRun({ engine: 'anthropic', model, effort: 'high', orders: 10, trials: 1 }).totalUsd;
+  assert.ok(est('claude-haiku-5-5') < est('claude-sonnet-5-5') && est('claude-sonnet-5-5') < est('claude-opus-5-5'));
+});

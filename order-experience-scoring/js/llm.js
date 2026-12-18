@@ -12,7 +12,7 @@
  * Model lists are only suggestions for Claude; for the others use "Load models" or type the id.
  */
 export const PROVIDERS = {
-  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
+  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
   openai: { label: 'OpenAI', api: 'openai', models: [], baseUrl: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyHint: 'platform.openai.com → API keys' },
   gemini: { label: 'Google Gemini', api: 'openai', models: [], baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', env: 'GEMINI_API_KEY', keyHint: 'aistudio.google.com → Get API key' },
   azure: { label: 'Azure OpenAI', api: 'openai', models: [], baseUrl: '', env: 'AZURE_OPENAI_API_KEY', auth: { header: 'api-key', prefix: '' }, needsBaseUrl: true, keyHint: 'Azure portal → your Azure OpenAI resource → Keys and Endpoint', baseUrlHint: 'Full URL: https://<resource>.openai.azure.com/openai/deployments/<deployment>/chat/completions?api-version=<version>' },
@@ -25,6 +25,42 @@ export const PROVIDERS = {
 };
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * Claude models offered in the pickers, cheapest last. price: USD per million tokens [input, output].
+ * efforts: the effort levels the model accepts (null: it takes no effort setting).
+ * thinking: 'adaptive' sends thinking {type:"adaptive"}; 'none' sends no thinking setting.
+ */
+export const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best quality', price: [4, 20], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'balanced, about half the cost', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'fastest, lowest cost', price: [0.1, 0.5], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', note: 'previous Sonnet', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', note: 'older Sonnet', price: [3, 15], efforts: ['low', 'medium', 'high', 'max'], thinking: 'adaptive' },
+  { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5', note: 'older Haiku, no effort setting', price: [1, 5], efforts: null, thinking: 'none' },
+];
+const claudeInfo = (id) => CLAUDE_MODELS.find((m) => m.id === String(id || '').replace(/-\d{8}$/, ''));
+
+/** Picker text for a model id: "Claude Haiku 5.5 — fastest, lowest cost ($0.10 / $0.50 per M tokens)". */
+export function modelLabel(id) {
+  const m = claudeInfo(id);
+  if (!m) return id;
+  const usd = (n) => `$${n < 1 ? n.toFixed(2) : n}`;
+  return `${m.name} — ${m.note} (${usd(m.price[0])} in / ${usd(m.price[1])} out per M tokens)`;
+}
+
+/**
+ * The effort a Claude model is actually sent: the requested level, the nearest level the model
+ * accepts (xhigh becomes high on Sonnet 4.6), or null for a model with no effort setting.
+ */
+export function effortFor(model, effort = 'high') {
+  const m = claudeInfo(model);
+  const levels = m ? m.efforts : isClaude5(model) ? EFFORTS : null;
+  if (!levels) return null;
+  if (levels.includes(effort)) return effort;
+  const want = EFFORTS.indexOf(effort);
+  return [...levels].sort((a, b) => Math.abs(EFFORTS.indexOf(a) - want) - Math.abs(EFFORTS.indexOf(b) - want) || EFFORTS.indexOf(a) - EFFORTS.indexOf(b))[0];
+}
 
 // Claude is the default engine. Without a key the app shows an offline preview and asks for one.
 export const DEFAULT_SETTINGS = { provider: 'anthropic', apiKey: '', model: 'claude-opus-5-5', baseUrl: '', authHeader: '', authPrefix: '', effort: 'high', temperature: 0, maxTokens: 16000, providersVersion: 2 };
@@ -40,7 +76,8 @@ export function engineLabel(s) {
   const p = PROVIDERS[s?.provider];
   if (!p) return String(s?.provider || 'unknown');
   if (p.api === 'offline') return 'Offline heuristic';
-  return [p.label.split(' (')[0], s.model || '(no model)', p.effort ? `effort ${s.effort || 'high'}` : null].filter(Boolean).join(' · ');
+  const effort = p.effort ? effortFor(s.model, s.effort || 'high') : null;
+  return [p.label.split(' (')[0], s.model || '(no model)', effort ? `effort ${effort}` : null].filter(Boolean).join(' · ');
 }
 
 /**
@@ -141,10 +178,10 @@ async function callAnthropic(s, req, fetchImpl) {
   let nudged = false;
   for (let attempt = 0; attempt < 4; attempt++) {
     const body = { model, max_tokens: s.maxTokens || 16000, system: req.system, messages };
-    if (isClaude5(model)) {
-      body.thinking = { type: 'adaptive' };
-      body.output_config = { effort: req.effort || s.effort || 'high' };
-    }
+    const info = claudeInfo(model);
+    if (info ? info.thinking === 'adaptive' : isClaude5(model)) body.thinking = { type: 'adaptive' };
+    const effort = effortFor(model, req.effort || s.effort || 'high');
+    if (effort) body.output_config = { effort };
     if (req.tool) {
       // Forced tool_choice is rejected by Claude Opus 5.5 / Sonnet 5.5: use auto, name the tool in
       // the prompt, and let strict mode guarantee schema-valid arguments.
