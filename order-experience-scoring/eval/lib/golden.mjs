@@ -22,20 +22,21 @@
 // }
 // A bare array of cases is accepted too, and so are "expected", "expected_score" and "history".
 
-import { bandFor } from '../../js/util.js';
+import { bandFor, orderFormatProblem, ORDER_FORMAT_HELP } from '../../js/util.js';
 
 export const DEFAULT_TOLERANCE = 5;
 const num = (v) => (v === '' || v == null ? NaN : Number(v));
 
 /** True when an object looks like an order history the scorer can read. */
-export const isOrderHistory = (h) => !!h && typeof h === 'object' && Array.isArray(h.changeGroup);
+export const isOrderHistory = (h) => !orderFormatProblem(h);
 
 /**
  * Validates a golden set and turns it into evaluation rows.
  * @param doc        the parsed JSON
  * @param opts.files Map(fileName -> order history) for cases that reference a file
  * @param opts.threshold  score below which an order counts as a bad experience (for derived labels)
- * @returns { name, description, tolerance, rows, orders: Map(file -> history), notes, errors }
+ * @returns { name, description, tolerance, rows, orders: Map(file -> history), notes, errors, formatHelp }
+ *          formatHelp explains the order format once when any case was skipped for its shape.
  *          rows are index rows (file, orderId, label, scenarioId, …, expectedScore, tolerance).
  */
 export function parseGolden(doc, { files = new Map(), threshold = 70, fileName = 'golden set', tolerance } = {}) {
@@ -44,6 +45,7 @@ export function parseGolden(doc, { files = new Map(), threshold = 70, fileName =
   if (!cases) throw new Error(`${fileName} is not a golden set: it needs a "cases" list (see the template).`);
   const defTol = Number.isFinite(num(tolerance)) ? num(tolerance) : Number.isFinite(num(doc?.tolerance)) ? num(doc.tolerance) : DEFAULT_TOLERANCE;
   const rows = [], orders = new Map(), errors = [], notes = [];
+  let formatHelp = '';
   const seen = new Set();
   const base = (p) => String(p || '').split('/').pop();
   cases.forEach((c, i) => {
@@ -51,8 +53,8 @@ export function parseGolden(doc, { files = new Map(), threshold = 70, fileName =
     if (!c || typeof c !== 'object') { errors.push(`${where} is not an object.`); return; }
     const order = c.order || c.history || (c.file ? files.get(base(c.file)) : null);
     if (!order) { errors.push(c.file ? `${where}: the order file ${c.file} was not uploaded.` : `${where} has no "order" (the order history JSON) and no "file".`); return; }
-    if (!isOrderHistory(order)) { errors.push(`${where}: "order" is not an order history (it has no changeGroup list).`); return; }
-    if (!order.changeGroup.length) { errors.push(`${where}: the order has no changes in changeGroup (paste the full order history).`); return; }
+    const problem = orderFormatProblem(order);
+    if (problem) { formatHelp = ORDER_FORMAT_HELP; errors.push(`${where}: the order cannot be scored: ${problem}`); return; }
     const expected = num(c.expectedScore ?? c.expected_score ?? (typeof c.expected === 'object' ? c.expected?.score : c.expected));
     if (Number.isNaN(expected) && [c.expectedScore, c.expected_score, c.expected].every((v) => v == null || v === '')) { errors.push(`${where} has no agreed score yet ("expectedScore").`); return; }
     if (!Number.isFinite(expected) || expected < 0 || expected > 100) { errors.push(`${where}: "expectedScore" must be a number from 0 to 100.`); return; }
@@ -74,7 +76,7 @@ export function parseGolden(doc, { files = new Map(), threshold = 70, fileName =
     });
   });
   if (rows.some((r) => r.labelDerived)) notes.push(`Cases without a label are labelled from their expected score: below ${threshold} is a bad experience (FAILURE), ${threshold} or more is CONTROL.`);
-  return { name: String(doc?.goldenSet || doc?.name || fileName), description: String(doc?.description || ''), tolerance: defTol, rows, orders, notes, errors };
+  return { name: String(doc?.goldenSet || doc?.name || fileName), description: String(doc?.description || ''), tolerance: defTol, rows, orders, notes, errors, formatHelp };
 }
 
 /** Rows read from an index CSV can carry golden columns too: expectedScore and tolerance. */

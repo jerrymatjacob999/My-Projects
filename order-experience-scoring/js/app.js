@@ -5,7 +5,7 @@ import { answerQuestion } from './trace.js';
 import { PROVIDERS, DEFAULT_SETTINGS, EFFORTS, callModel, isLive, engineLabel, migrateSettings, listModels, endpointProblem, effortFor, CLAUDE_MODELS } from './llm.js';
 import { modelPicker } from './model-picker.js';
 import { waterfallSvg } from './chart.js';
-import { getVersions, resolvePath, fmtDate } from './util.js';
+import { getVersions, resolvePath, fmtDate, orderFormatProblem } from './util.js';
 import { EVENT_TYPES } from './extractor.js';
 
 // ------------------------------------------------------------------ state
@@ -117,7 +117,8 @@ async function loadSeedMemory() {
 }
 
 function addOrder(history, file) {
-  if (!history || !Array.isArray(history.changeGroup)) throw new Error('Not an order history: missing changeGroup[]');
+  const problem = orderFormatProblem(history);
+  if (problem) throw new Error(`Not a readable order history: ${problem}`);
   const id = history.orderId || `ORDER-${S.orders.size + 1}`;
   S.orders.set(id, { history, file, result: null, timeline: null, error: null });
   if (!S.selected) S.selected = id;

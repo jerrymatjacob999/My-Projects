@@ -9,7 +9,7 @@ import { computeReport, KPI_DEFS } from '../eval/lib/kpis.mjs';
 import { renderHtml } from '../eval/lib/report-html.mjs';
 import { DEFAULT_JUDGE_SYSTEM } from '../eval/lib/judge.mjs';
 import { parseGolden, buildGolden, goldenTemplate, DEFAULT_TOLERANCE } from '../eval/lib/golden.mjs';
-import { bandFor } from './util.js';
+import { bandFor, orderFormatProblem } from './util.js';
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic } from './heuristic.js';
 import { callModel, scoringSystemPrompt, scoringUserMessage, SCORE_TOOL, PROVIDERS, listModels, endpointProblem, effortFor, CLAUDE_MODELS } from './llm.js';
@@ -99,9 +99,9 @@ async function loadZip(file) {
 /** A golden set (JSON with a "cases" list) plus any order files its cases refer to. */
 function goldenDataset(doc, fileName, orderFiles = new Map()) {
   const g = parseGolden(doc, { files: orderFiles, threshold: S.strategy?.expectations?.decisionThreshold ?? 70, fileName });
-  if (!g.rows.length) throw new Error(`${fileName}: no usable cases. ${g.errors.slice(0, 5).join(' ')}`);
+  if (!g.rows.length) throw new Error(`${fileName}: no usable cases. ${g.errors.slice(0, 3).join(' ')}${g.errors.length > 3 ? ` (and ${g.errors.length - 3} more)` : ''}${g.formatHelp ? ` ${g.formatHelp}` : ''}`);
   const notes = [...g.notes];
-  if (g.errors.length) notes.push(`${g.errors.length} case(s) were skipped: ${g.errors.slice(0, 4).join(' ')}${g.errors.length > 4 ? ' …' : ''}`);
+  if (g.errors.length) notes.push(`${g.errors.length} case(s) were skipped: ${g.errors.slice(0, 4).join(' ')}${g.errors.length > 4 ? ' …' : ''}${g.formatHelp ? ` ${g.formatHelp}` : ''}`);
   return { name: g.name, rows: g.rows, load: async (r) => g.orders.get(r.file), hasIndex: true, golden: { name: g.name, description: g.description, tolerance: g.tolerance, file: fileName }, notes };
 }
 const looksGolden = (doc) => (Array.isArray(doc?.cases) || (Array.isArray(doc) && doc.length && doc.every((c) => c && typeof c === 'object' && ('expectedScore' in c || 'expected' in c))));
@@ -140,7 +140,8 @@ async function loadFiles(files, name) {
   for (const f of jsons) {
     try {
       const h = JSON.parse(await f.text());
-      if (!h?.changeGroup) { notes.push(`${f.name} is not an order history and was skipped.`); continue; }
+      const problem = orderFormatProblem(h);
+      if (problem) { notes.push(`${f.name} was skipped: ${problem}`); continue; }
       rows.push({ file: f.name, orderId: h.orderId || f.name.replace(/\.json$/i, ''), label: 'UNLABELED', scenarioId: '' });
     } catch { notes.push(`${f.name} is not valid JSON and was skipped.`); }
   }

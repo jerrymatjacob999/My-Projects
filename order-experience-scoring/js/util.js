@@ -9,6 +9,25 @@ export function getVersions(history) {
   return groups.sort((a, b) => (a.orderVersionNumber ?? 0) - (b.orderVersionNumber ?? 0));
 }
 
+/**
+ * Why an object cannot be scored as an order history, or null when it can.
+ * The scorer reads versioned order histories: changeGroup[].changeOperationGroup[] with
+ * orderVersionNumber and changeOperation[].new.order patches. A flat change log
+ * (changeGroup[] of { changeGroupId, changes[] }) also has a "changeGroup" list but carries
+ * no versions the extractor can read, so every order would silently score the 80 baseline.
+ */
+export const ORDER_FORMAT_HELP = 'The scorer reads versioned order histories: changeGroup[].changeOperationGroup[] with orderVersionNumber and changeOperation[].new.order, as in the sample orders. Orders in another shape give it no events to read, so they would all score the 80 baseline; they are skipped instead.';
+
+export function orderFormatProblem(h) {
+  if (!h || typeof h !== 'object' || Array.isArray(h)) return 'it is not an order history object.';
+  if (!Array.isArray(h.changeGroup)) return 'it has no changeGroup list.';
+  if (!h.changeGroup.length) return 'its changeGroup list is empty (paste the full order history).';
+  if (getVersions(h).some((g) => Array.isArray(g?.changeOperation) && g.changeOperation.length)) return null;
+  const flat = h.changeGroup.some((cg) => cg && (Array.isArray(cg.changes) || 'changeGroupId' in cg || 'reasonCode' in cg));
+  if (flat) return 'it is a flat change log (changeGroup entries with changeGroupId and changes[]), not a versioned order history.';
+  return 'none of its changeGroup entries has a changeOperationGroup with changeOperation records, so there are no order versions to read.';
+}
+
 export function isEntityArray(v) {
   return Array.isArray(v) && v.length > 0 && v.every((x) => x && typeof x === 'object' && 'entityId' in x);
 }

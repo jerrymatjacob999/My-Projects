@@ -43,6 +43,11 @@ is KPI 1, **Golden-set agreement**.
 * `expectedScore` (0–100) and `order` (the order history JSON) are required. Instead of embedding
   `order`, a case can name a `"file"`: upload the order files together with the golden set, or keep
   them next to it for the CLI (or pass `--orders <folder>`).
+* Each order must be a versioned order history like the sample orders:
+  `changeGroup[].changeOperationGroup[]`, with `orderVersionNumber` and `changeOperation[].new.order`.
+  A flat change log (`changeGroup[]` of `{ changeGroupId, changes[] }`) gives the scorer no events to
+  read, so it is refused when the set is loaded, rather than scored at the 80 baseline. An order
+  that reaches a run in the wrong shape is recorded as not scored, with no model or judge call.
 * `tolerance` is how far the score may be from the agreed score and still pass. It defaults to the
   set's `tolerance`, or 5 points.
 * `label` is optional. Without it, an agreed score below 70 counts as a bad experience (FAILURE), so
