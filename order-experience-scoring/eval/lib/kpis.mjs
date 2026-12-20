@@ -117,8 +117,17 @@ const LABELLED = (r) => r.o.label === 'FAILURE' || r.o.label === 'CONTROL';
 function kpiAccuracy(allRows, exp) {
   const thr = exp.decisionThreshold ?? 70;
   const rows = allRows.filter(LABELLED);
-  if (!rows.some((r) => r.o.label === 'FAILURE') || !rows.some((r) => r.o.label === 'CONTROL')) {
-    return { value: null, display: 'not measured', label: 'needs FAILURE and CONTROL labels (upload an index CSV)', metrics: { threshold: thr } };
+  const nFail = rows.filter((r) => r.o.label === 'FAILURE').length;
+  if (!rows.length) return { value: null, display: 'not measured', label: 'needs orders marked as went wrong (FAILURE) and went well (CONTROL)', metrics: { threshold: thr } };
+  if (nFail === 0 || nFail === rows.length) {
+    // One side only: the share flagged correctly is still worth showing, but it is not accuracy.
+    const only = nFail ? 'FAILURE' : 'CONTROL';
+    const right = rows.filter((r) => (r.score < thr) === (only === 'FAILURE')).length, n = rows.length;
+    return {
+      value: null, display: `${right} of ${n} ${only === 'FAILURE' ? 'caught' : 'left alone'}`,
+      label: only === 'FAILURE' ? 'every order went wrong: false alarms cannot be counted' : 'every order went well: missed problems cannot be counted',
+      metrics: { threshold: thr, onlyLabel: only, n, right, ...(only === 'FAILURE' ? { tp: right, fn: n - right, recall: r3(right / n) } : { tn: right, fp: n - right, specificity: r3(right / n) }) },
+    };
   }
   const cm = { tp: 0, fn: 0, fp: 0, tn: 0 };
   for (const r of rows) {
@@ -275,7 +284,7 @@ function kpiConsistency(rows) {
 function kpiDiscrimination(rows, exp) {
   const f = rows.filter((r) => r.o.label === 'FAILURE').map((r) => r.score);
   const c = rows.filter((r) => r.o.label === 'CONTROL').map((r) => r.score);
-  if (!f.length || !c.length) return { value: null, display: 'not measured', label: 'needs both labels', metrics: {} };
+  if (!f.length || !c.length) return { value: null, display: 'not measured', label: f.length || c.length ? `needs orders that went ${f.length ? 'well (CONTROL)' : 'wrong (FAILURE)'} to compare with` : 'needs both labels', metrics: {} };
   const auc = aucLowerIsPositive(f, c);
   const byScen = new Map(groupBy(rows, (r) => r.o.scenarioId).map(([k, rs]) => [k, rs.map((r) => r.score)]));
   const pairs = [];
@@ -555,6 +564,21 @@ export function findings(report, exp) {
     });
   }
 
+  else if (K.accuracy?.metrics?.onlyLabel) {
+    const bad = a.onlyLabel === 'FAILURE';
+    F.push({
+      id: 'accuracy', kind: 'not_measured',
+      title: bad ? `Accuracy not measured: every order in this set went wrong for the customer` : `Accuracy not measured: every order in this set went well`,
+      text: bad
+        ? `The score flagged ${a.right.toLocaleString('en')} of ${plural(a.n, 'order')} as bad experiences (below ${thr}). Accuracy also counts how often orders that went well are wrongly flagged, and this set has none, so a scorer that rated every order badly would look perfect here. Golden-set agreement above is the measure to use for this set. Labels other than FAILURE and CONTROL, such as AT_RISK, are read from the agreed score: below ${thr} counts as went wrong.`
+        : `The score left ${a.right.toLocaleString('en')} of ${plural(a.n, 'order')} unflagged (${thr} or more). Accuracy also counts how many bad experiences are caught, and this set has none.`,
+      action: bad
+        ? `Add some orders where nothing went wrong (or a problem was fully put right) to the golden set, with label CONTROL and the score the team agrees, ${thr} or more. About one for every three bad orders is enough to measure false alarms.`
+        : 'Add orders where something went wrong to the golden set, with label FAILURE and the score the team agrees.',
+      detail: `${a.onlyLabel} only: ${a.right}/${a.n} on the correct side of ${thr}. Balanced accuracy, specificity, precision and discrimination need both labels.`,
+    });
+  }
+
   // 5 discrimination
   const di = K.discrimination;
   if (di && di.value != null) {
@@ -747,6 +771,7 @@ export function businessSummary(report) {
   const golden = gm ? `${gm.within.toLocaleString('en')} of ${gm.scored.toLocaleString('en')} orders in the golden set scored within ±${gm.defaultTolerance} points of the agreed score (on average ${gm.meanAbsError} points away). ` : '';
   const headline = golden + (a && K.accuracy.value != null
     ? `Of ${(a.tp + a.fn).toLocaleString('en')} orders where something went wrong for the customer, the score flagged ${a.tp.toLocaleString('en')} (${inTen(a.recall)}). It also wrongly flagged ${a.fp.toLocaleString('en')} of ${(a.tn + a.fp).toLocaleString('en')} orders that went well (${inTen(1 - a.specificity)}).`
+    : a?.onlyLabel === 'FAILURE' ? `Every order here went wrong for the customer, so accuracy cannot be measured; the score flagged ${a.right.toLocaleString('en')} of ${a.n.toLocaleString('en')} of them.`
     : gm ? '' : 'These orders have no expected scores and no "went wrong" / "went well" labels, so the report cannot say how often the score is right. It still checks consistency, robustness and evidence. To measure it, upload a golden data set (orders with the score the team agreed), an index CSV with labels, or label the orders on the Evaluation page.');
   const F = report.findings || [];
   const working = F.filter((f) => f.kind === 'pass').map((f) => f.title);

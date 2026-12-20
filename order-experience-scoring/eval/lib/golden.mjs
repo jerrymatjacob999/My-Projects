@@ -72,7 +72,7 @@ export function parseGolden(doc, { files = new Map(), threshold = 70, fileName =
     rows.push({
       file, orderId: id, caseId: id,
       label: label === 'FAILURE' || label === 'CONTROL' ? label : expected < threshold ? 'FAILURE' : 'CONTROL',
-      labelDerived: !(label === 'FAILURE' || label === 'CONTROL'),
+      labelDerived: !(label === 'FAILURE' || label === 'CONTROL'), sourceLabel: label,
       scenarioId: String(c.scenarioId || c.scenario || ''), scenarioName: String(c.scenarioName || c.title || ''),
       category: String(c.category || ''), createdUtc: '', versions: null, passengers: null,
       expectedScore: expected, tolerance: tol, expectedBand: bandFor(Math.round(expected)), goldenNotes: c.notes ? String(c.notes) : '',
@@ -81,7 +81,14 @@ export function parseGolden(doc, { files = new Map(), threshold = 70, fileName =
   const outdatedConversions = [...orders.values()].filter(isOutdatedConversion).length;
   const warnings = outdatedConversions ? [outdatedWarning(outdatedConversions, rows.length)] : [];
   notes.unshift(...warnings);
-  if (rows.some((r) => r.labelDerived)) notes.push(`Cases without a label are labelled from their expected score: below ${threshold} is a bad experience (FAILURE), ${threshold} or more is CONTROL.`);
+  const derived = rows.filter((r) => r.labelDerived);
+  if (derived.length) {
+    const other = [...new Set(derived.map((r) => String(r.sourceLabel || '')).filter(Boolean))];
+    notes.push(`${other.length ? `Cases labelled ${other.join(', ')}` : 'Cases without a label'} are labelled from their agreed score: below ${threshold} went wrong for the customer (FAILURE), ${threshold} or more went well (CONTROL).`);
+  }
+  for (const r of rows) delete r.sourceLabel;
+  const nBad = rows.filter((r) => r.label === 'FAILURE').length;
+  if (rows.length && (nBad === rows.length || nBad === 0)) notes.push(nBad ? `Every case in this set went wrong for the customer (all agreed scores are below ${threshold}). Golden-set agreement is measured, but Accuracy also needs cases that went well (label CONTROL, agreed score ${threshold} or more), so it will show only how many bad orders were caught.` : `Every case in this set went well (all agreed scores are ${threshold} or more). Accuracy also needs cases that went wrong (label FAILURE), so it will show only how many good orders were left alone.`);
   return { name: String(doc?.goldenSet || doc?.name || fileName), description: String(doc?.description || ''), tolerance: defTol, rows, orders, notes, errors, formatHelp, outdatedConversions, warnings };
 }
 

@@ -49,6 +49,12 @@ is KPI 1, **Golden-set agreement**.
   read, so it is refused when the set is loaded, rather than scored at the 80 baseline. An order
   that reaches a run in the wrong shape is recorded as not scored, with no model or judge call.
   Convert such orders first (see below).
+* `label` is `FAILURE` (went wrong for the customer) or `CONTROL` (went well). Any other label, such
+  as `AT_RISK`, or none, is read from the agreed score: below 70 is `FAILURE`, 70 or more `CONTROL`.
+* Include some `CONTROL` cases. KPI 2 **Accuracy** and KPI 6 **Discrimination** count false alarms on
+  orders that went well, so a set where every case went wrong cannot measure them. The report then
+  shows only how many bad orders were caught ("41 of 41 caught") and marks Accuracy as not measured.
+  About one control for every three bad cases is enough.
 
 ### Orders kept as a flat change log
 

@@ -115,6 +115,35 @@ test('without agreed scores the golden KPI is not measured and the report explai
   assert.match(report.summary.headline, /upload a golden data set/);
 });
 
+test('a golden set where every case went wrong shows how many were caught, not an accuracy', async () => {
+  const order = sampleDoc().cases[0].order;
+  const g = parseGolden({ cases: [
+    { caseId: 'X1', expectedScore: 40, label: 'FAILURE', order },
+    { caseId: 'X2', expectedScore: 60, label: 'AT_RISK', order },
+  ] });
+  assert.deepEqual(g.rows.map((r) => r.label), ['FAILURE', 'FAILURE']);
+  assert.match(g.notes.join(' '), /Cases labelled AT_RISK are labelled from their agreed score/);
+  assert.match(g.notes.join(' '), /Every case in this set went wrong[\s\S]*cases that went well \(label CONTROL/);
+  assert.ok(!('sourceLabel' in g.rows[0]));
+
+  const row = (id, score) => ({ orderId: id, label: 'FAILURE', expectedScore: 45, tolerance: 5, trials: [{ score, events: [] }], perturbed: {} });
+  const run = { meta: { name: 'x', engine: 'offline/heuristic-v1', trials: 1 }, orders: [row('a', 40), row('b', 55), row('c', 75)] };
+  const report = computeReport(run, { expectations: EXP });
+  const a = report.kpis.find((k) => k.id === 'accuracy');
+  assert.equal(a.value, null);
+  assert.equal(a.status, 'not_measured');
+  assert.equal(a.display, '2 of 3 caught');
+  assert.deepEqual([a.metrics.tp, a.metrics.fn, a.metrics.recall], [2, 1, 0.667]);
+  assert.match(report.kpis.find((k) => k.id === 'discrimination').label, /went well \(CONTROL\)/);
+  const f = report.findings.find((x) => x.id === 'accuracy');
+  assert.match(f.title, /every order in this set went wrong/);
+  assert.match(f.action, /label CONTROL/);
+  assert.match(report.summary.headline, /accuracy cannot be measured; the score flagged 2 of 3/);
+  const html = renderHtml(report);
+  assert.match(html, /Bad orders caught/);
+  assert.ok(!/\bNaN\b/.test(html));
+});
+
 test('a golden set can be rebuilt from loaded orders for the team to edit', async () => {
   const doc = sampleDoc();
   const g = parseGolden(doc);

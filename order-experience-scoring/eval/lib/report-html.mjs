@@ -236,6 +236,7 @@ function sGolden(k) {
 
 function sAccuracy(k, report, thr) {
   const m = k.metrics;
+  if (k.value == null && m?.onlyLabel) return section(k, `<div class="stats">${stat(m.onlyLabel === 'FAILURE' ? 'Bad orders caught' : 'Good orders left alone', `${m.right} of ${m.n}`, m.onlyLabel === 'FAILURE' ? `scored below ${thr}` : `scored ${thr} or more`)}</div><p class="note">${m.onlyLabel === 'FAILURE' ? `Every order in this run went wrong for the customer, so accuracy is not measured: it also needs orders that went well, to count false alarms. Add some to the golden set with label <code>CONTROL</code> and an agreed score of ${thr} or more. Labels such as <code>AT_RISK</code> are read from the agreed score (below ${thr} counts as went wrong).` : 'Every order in this run went well, so accuracy is not measured: it also needs orders that went wrong (label <code>FAILURE</code>).'}</p>`);
   if (k.value == null) return section(k, `<p class="note">Accuracy needs orders labelled FAILURE and CONTROL. Upload an index CSV with a <code>label</code> column (and <code>scenarioId</code> for the scenario KPIs), or label the orders on the Evaluation page.</p>`);
   const binLabels = ['<40', '40–49', '50–59', '60–64', '65–69', '70–74', '75–79', '80–84', '85–89', '90+'];
   const bins = report.distribution.failure.map((b, i) => ({ label: binLabels[i], failure: b.n, control: report.distribution.control[i].n }));
