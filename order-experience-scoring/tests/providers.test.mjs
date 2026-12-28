@@ -228,3 +228,24 @@ test('Sonnet and Haiku models are offered and each gets settings it accepts', as
   const est = (model) => estimateRun({ engine: 'anthropic', model, effort: 'high', orders: 10, trials: 1 }).totalUsd;
   assert.ok(est('claude-haiku-5-5') < est('claude-sonnet-5-5') && est('claude-sonnet-5-5') < est('claude-opus-5-5'));
 });
+
+test('fine-tuned airline model: local server on port 8090, no key, mlx-lm default model id', async () => {
+  const p = PROVIDERS.finetuned;
+  assert.equal(p.baseUrl, 'http://localhost:8090/v1');
+  assert.ok(p.keyOptional && p.local);
+  assert.deepEqual(p.models, ['default_model']);
+  assert.ok(isLive({ provider: 'finetuned', apiKey: '' }));
+  const { calls, fetchImpl } = recorder([ok(textReply())]);
+  await callModel({ provider: 'finetuned', apiKey: '', model: 'default_model' }, ping, fetchImpl);
+  assert.equal(calls[0].url, 'http://localhost:8090/v1/chat/completions');
+  assert.equal(calls[0].body.model, 'default_model');
+  assert.equal(calls[0].headers.authorization, undefined);
+});
+
+test('fine-tuned airline model: a reply that is not a score is retried once as plain JSON', async () => {
+  const { calls, fetchImpl } = recorder([ok(textReply('I am not sure.')), ok(textReply('{"events": [], "overallScore": 80, "summary": "s", "confidence": "low"}'))]);
+  const r = await callModel({ provider: 'finetuned', model: 'default_model' }, { ...ping, tool: SCORE_TOOL }, fetchImpl);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].body.tools && !calls[1].body.tools);
+  assert.equal(r.json.overallScore, 80);
+});

@@ -6,7 +6,7 @@
 //
 // Options
 //   --engine <provider>          offline (default) or a live provider: anthropic, openai, gemini, azure,
-//                                mistral, groq, openrouter, ollama, custom. Key: the provider's variable
+//                                mistral, groq, openrouter, ollama, finetuned, custom. Key: the provider's variable
 //                                (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, …) or LLM_API_KEY
 //   --model <id>                 model (default claude-opus-5-5 for anthropic; required for most others)
 //   --base-url <url>             endpoint (required for azure and custom)

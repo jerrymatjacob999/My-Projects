@@ -8,7 +8,7 @@
 //   LLM_API_KEY=... node cli/score.mjs --provider custom --base-url https://gateway.example.com/v1 --model <id> order.json
 //   node cli/score.mjs --list-models --provider openai                 (models your key can use)
 //   node cli/score.mjs --memory memory/seed-memory.json --json order.json > result.json
-// Providers: anthropic, openai, gemini, azure, mistral, groq, openrouter, ollama, custom, offline.
+// Providers: anthropic, openai, gemini, azure, mistral, groq, openrouter, ollama, finetuned, custom, offline.
 // Each reads its own key variable (see js/llm.js PROVIDERS); LLM_API_KEY works for any of them.
 import fs from 'node:fs';
 import path from 'node:path';

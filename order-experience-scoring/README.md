@@ -77,6 +77,7 @@ The Evaluation page uses the same list and the same saved keys.
 | Groq | `https://api.groq.com/openai/v1` | console.groq.com → API keys | |
 | OpenRouter | `https://openrouter.ai/api/v1` | openrouter.ai → Keys | One key, many model families |
 | Ollama (local) | `http://localhost:11434/v1` | none | For the hosted page, start Ollama with `OLLAMA_ORIGINS` set to the site |
+| **Fine-tuned airline model (local)** | `http://localhost:8090/v1` | none | Your own model trained with [FIneTune](https://github.com/jerrymatjacob999/FIneTune); start it with `scripts/mac_poc.sh serve`. See [below](#use-your-fine-tuned-airline-model) |
 | **Other OpenAI-compatible endpoint** | your URL (required) | the token your gateway issued | A company AI gateway, LiteLLM, vLLM or any service that speaks `/chat/completions`. Under **Authentication header** set a different header (e.g. `X-Api-Key`) or prefix (`Token`, or `none` for the bare key) |
 | Offline (fallback) | none | none | Deterministic points per event |
 
@@ -126,6 +127,36 @@ the active memory or the engine settings changed. **Re-score** always calls the 
 
 The API key is stored only in your browser's `localStorage`. The browser sends it straight to
 the provider, never to GitHub.
+
+### Use your fine-tuned airline model
+
+A model you fine-tuned on your own orders with the
+[FIneTune](https://github.com/jerrymatjacob999/FIneTune) project (Apple MLX on a Mac) can be
+chosen as the scoring engine like any other provider. It runs on your computer: no key, no cost,
+and the order never leaves your machine.
+
+1. In the FIneTune folder, after `scripts/mac_poc.sh mlx-train`, start the model server and leave
+   that Terminal window open:
+
+   ```bash
+   scripts/mac_poc.sh serve          # http://localhost:8090/v1, OpenAI-compatible
+   ```
+
+2. Here, run the app locally (`npm start`, then open http://localhost:8080). Pages served over
+   `https` may be stopped by the browser from calling a local `http` server.
+3. **Settings → Provider → Fine-tuned airline model (local, from FIneTune)**. The model
+   (`default_model`, whichever model the server was started with) and the endpoint are filled
+   in. **Test connection**, then **Save**. On the Evaluation page choose the same provider to
+   compare it with Claude on a labelled dataset.
+
+From the command line: `node cli/score.mjs --provider finetuned order.json`.
+
+**What to expect.** The FIneTune proof of concept trains a small model (0.5B) to answer
+questions about orders and to diagnose servicing failures. It has not been trained on this
+app's scoring task, which asks for a strict JSON score with an impact and evidence paths for
+every event. A small model that has never seen that task will often fail to return a valid score
+(the app then says so for that order). To make it a good scorer, it has to be trained on
+scoring examples, for example scores that Claude produced for the same orders.
 
 ### Hosted on GitHub Pages
 

@@ -19,7 +19,8 @@ export const PROVIDERS = {
   mistral: { label: 'Mistral', api: 'openai', models: [], baseUrl: 'https://api.mistral.ai/v1', env: 'MISTRAL_API_KEY', keyHint: 'console.mistral.ai → API keys' },
   groq: { label: 'Groq', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://api.groq.com/openai/v1', env: 'GROQ_API_KEY', keyHint: 'console.groq.com → API keys' },
   openrouter: { label: 'OpenRouter (many models, one key)', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', keyHint: 'openrouter.ai → Keys' },
-  ollama: { label: 'Ollama (local, no key)', api: 'openai', models: [], baseUrl: 'http://localhost:11434/v1', env: 'OLLAMA_API_KEY', keyOptional: true, keyHint: 'No key needed. To call it from the hosted page, start Ollama with OLLAMA_ORIGINS set to this site.' },
+  ollama: { label: 'Ollama (local, no key)', api: 'openai', models: [], baseUrl: 'http://localhost:11434/v1', env: 'OLLAMA_API_KEY', keyOptional: true, local: true, keyHint: 'No key needed. To call it from the hosted page, start Ollama with OLLAMA_ORIGINS set to this site.' },
+  finetuned: { label: 'Fine-tuned airline model (local, from FIneTune)', api: 'openai', models: ['default_model'], baseUrl: 'http://localhost:8090/v1', env: 'FINETUNED_API_KEY', keyOptional: true, local: true, keyHint: 'No key needed. Start the model server first: in the FIneTune folder on your Mac, run scripts/mac_poc.sh serve (it listens on http://localhost:8090).' },
   custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The model API base URL (…/v1) or the full …/chat/completions URL. Not an MCP server address (…/mcp): that gives tools, not a model.' },
   offline: { label: 'Offline heuristic (no model, fallback only)', api: 'offline', models: ['heuristic-v1'] },
 };
@@ -41,8 +42,12 @@ export const CLAUDE_MODELS = [
 ];
 const claudeInfo = (id) => CLAUDE_MODELS.find((m) => m.id === String(id || '').replace(/-\d{8}$/, ''));
 
+/** Model ids with a fixed meaning. mlx-lm's server answers "default_model" with the model it was started with. */
+const NAMED_MODELS = { default_model: 'Fine-tuned airline model (served locally)' };
+
 /** Picker text for a model id: "Claude Haiku 5.5 — fastest, lowest cost ($0.10 / $0.50 per M tokens)". */
 export function modelLabel(id) {
+  if (NAMED_MODELS[id]) return NAMED_MODELS[id];
   const m = claudeInfo(id);
   if (!m) return id;
   const usd = (n) => `$${n < 1 ? n.toFixed(2) : n}`;

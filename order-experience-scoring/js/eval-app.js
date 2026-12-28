@@ -324,7 +324,7 @@ const live = (engine = $('#engine').value) => engine !== 'offline';
 // the step 2 key box holds the scoring provider's key; the judge has its own box in step 3
 const keyEngine = () => $('#engine').value;
 const pname = (engine = $('#engine').value) => (PROVIDERS[engine]?.label || engine).split(' (')[0];
-$('#engine').innerHTML = Object.entries(PROVIDERS).filter(([k]) => k !== 'offline').reduce((h, [k, v]) => `${h}<option value="${k}">${esc(v.label)} (live, paid)</option>`, '<option value="offline">Offline heuristic (free)</option>');
+$('#engine').innerHTML = Object.entries(PROVIDERS).filter(([k]) => k !== 'offline').reduce((h, [k, v]) => `${h}<option value="${k}">${esc(v.label)} (live, ${v.local ? 'free, on this computer' : 'paid'})</option>`, '<option value="offline">Offline heuristic (free)</option>');
 
 /** The key and endpoint saved on the Scoring page for this provider (each provider keeps its own). */
 function savedProfile(engine) {
