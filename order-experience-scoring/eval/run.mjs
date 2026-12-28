@@ -28,7 +28,7 @@
 //   --concurrency <n>            parallel calls (default 4; offline runs serially)
 //   --budget-usd <x>             stop scheduling calls once estimated spend reaches x
 //   --estimate                   print the plan and cost estimate, call nothing
-//   --yes                        required for a paid run (a live engine or judge)
+//   --yes                        required for a paid run (a live engine or judge that is not on this computer)
 //   --name <name>                run name (default <engine>-<date>)
 //   --out <file>                 run record (default eval/runs/<name>.json)
 //   --resume                     continue an interrupted run from --out
@@ -134,7 +134,10 @@ async function main() {
     : await openDataset(args.data, { index: args.index });
   const rows = sampleRows(dataset.index, args.sample, args.seed);
   const { memory, label: memoryLabel } = loadMemory(args.memory);
-  const paid = args.engine !== 'offline' || args.judge !== 'none';
+  // a model on this computer (Ollama, the fine-tuned model) costs nothing per call
+  const local = (p) => p === 'offline' || !!PROVIDERS[p]?.local;
+  const paid = !local(args.engine) || (args.judge !== 'none' && !local(args.judge));
+  const live = args.engine !== 'offline' || args.judge !== 'none';
   if (args.scoringPrompt) args.systemPrompt = fs.readFileSync(args.scoringPrompt, 'utf8');
   else if (expectations.scoringSystemPrompt) args.systemPrompt = expectations.scoringSystemPrompt;
   args.customKpiCount = (expectations.customKpis || []).filter((c) => c.enabled !== false).length;
@@ -151,10 +154,10 @@ async function main() {
   for (const n of dataset.notes || []) console.log(`          ${n}`);
   console.log(`Engine    ${args.engine === 'offline' ? 'offline heuristic' : `${args.engine}: ${args.model || '(endpoint default)'}${PROVIDERS[args.engine].effort ? `, effort ${args.effort}` : ''}`}; memory ${memoryLabel}`);
   console.log(`Plan      ${args.trials} trial(s) per order, perturbations: ${args.perturb.join(', ') || 'none'}, judge: ${args.judge === 'none' ? 'none' : `${args.judge}${args.judgeModel ? ` ${args.judgeModel}` : ''}`}`);
-  if (paid) {
+  if (live) {
     console.log(`Calls     ${est.scoringCalls} scoring${est.judgeCalls ? ` + ${est.judgeCalls} judge` : ''}`);
     if (args.engine !== 'offline') console.log(`Tokens    ~${est.inputTokensPerCall} in / ~${est.outputTokensPerCall} out per scoring call (output is an assumption${PROVIDERS[args.engine].effort ? ` for effort ${args.effort}` : ''})`);
-    console.log(`Estimate  ~$${est.totalUsd.toFixed(2)} at list prices${Number.isFinite(args.budgetUsd) ? `; budget cap $${args.budgetUsd}` : ''}${est.totalUsd === 0 ? ' (no list price known for this model: check it with the provider)' : ''}`);
+    console.log(paid ? `Estimate  ~$${est.totalUsd.toFixed(2)} at list prices${Number.isFinite(args.budgetUsd) ? `; budget cap $${args.budgetUsd}` : ''}${est.totalUsd === 0 ? ' (no list price known for this model: check it with the provider)' : ''}` : 'Cost      none: the model runs on this computer');
   }
   if (args.estimate) return;
   if (paid && !args.yes) { console.log('\nThis run calls a paid model API. Re-run with --yes to start it (add --budget-usd to cap spend).'); process.exit(2); }

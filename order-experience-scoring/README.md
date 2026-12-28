@@ -155,8 +155,17 @@ From the command line: `node cli/score.mjs --provider finetuned order.json`.
 questions about orders and to diagnose servicing failures. It has not been trained on this
 app's scoring task, which asks for a strict JSON score with an impact and evidence paths for
 every event. A small model that has never seen that task will often fail to return a valid score
-(the app then says so for that order). To make it a good scorer, it has to be trained on
-scoring examples, for example scores that Claude produced for the same orders.
+(the app then says so for that order). To make it a good scorer, train it on scoring
+examples: in FIneTune, `scripts/mac_poc.sh scoring-data`, `scoring-train`, `scoring-eval`
+(see its `docs/mac_poc.md`).
+
+**Training data.** `node eval/export-training.mjs --data <dataset> --splits <split_orders.json>
+--out <dir>` writes, for each order, the exact request this app sends to the model (system
+prompt, scoring message with names replaced, tool definition) and the answer to learn. The
+answers currently come from the rule-based scale (`--teacher rules`, free); every answer passes
+the same checks as a real model's. Orders listed as `test` get no answer. They go to
+`<dir>/test_index.csv` instead, for `node eval/run.mjs --index`. Evaluation runs on a model on
+this computer (`finetuned`, `ollama`) need no `--yes`, because they cost nothing.
 
 ### Hosted on GitHub Pages
 
