@@ -75,5 +75,93 @@ test('export: train/val examples, test orders only listed, unknown orders skippe
   assert.equal(row.file, files[3]);
   assert.equal(row.label, 'CONTROL');
   assert.throws(() => parseArgs(['--data', 'x']), /usage/);
-  assert.throws(() => parseArgs(['--data', 'x', '--splits', 'y', '--out', 'z', '--teacher', 'claude']), /only "rules"/);
+  assert.throws(() => parseArgs(['--data', 'x', '--splits', 'y', '--out', 'z', '--teacher', 'nonsense']), /--teacher must be/);
+});
+
+// ---------------------------------------------------------------- Claude as the teacher (mocked)
+
+function datasetDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teacher-'));
+  const data = path.join(dir, 'data');
+  fs.mkdirSync(path.join(data, 'orders'), { recursive: true });
+  const files = sampleFiles();
+  for (const f of files) fs.copyFileSync(path.join(SAMPLES, f), path.join(data, 'orders', f));
+  fs.writeFileSync(path.join(data, 'order_index.csv'), `file,label\n${files.map((f) => `${f},FAILURE`).join('\n')}\n`);
+  const splits = path.join(dir, 'splits.json');
+  fs.writeFileSync(splits, JSON.stringify({ train: files.slice(0, 3), val: files.slice(3, 4), test: files.slice(4) }));
+  return { dir, data, splits, out: path.join(dir, 'out'), files };
+}
+
+/** Plays Claude: scores every event 1 point below its reference, cites one real and one made-up path. */
+function fakeClaude({ skipEventIn = null } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, body, headers: init.headers });
+    const msg = body.messages[0].content;
+    const events = JSON.parse(msg.slice(msg.indexOf('\n', msg.indexOf('EVENT TIMELINE')) + 1, msg.indexOf('\n\nMEMORY')));
+    const scored = events.filter((e, i) => !(skipEventIn !== null && calls.length - 1 === skipEventIn && i === 0));
+    const input = {
+      events: scored.map((e) => ({ eventId: e.id, impact: (e.reference?.impact ?? 0) - 1, rationale: `Claude: ${e.title} for Passenger 1.`, evidencePaths: [e.evidence[0]?.path, 'v9.made.up.path'].filter(Boolean) })),
+      overallScore: 1,
+      summary: 'Claude summary for Passenger 1.',
+      confidence: 'high',
+    };
+    return new Response(JSON.stringify({ model: body.model, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: SCORE_TOOL.name, input }], usage: { input_tokens: 4000, output_tokens: 3000 } }), { status: 200 });
+  };
+  return { calls, fetchImpl };
+}
+
+async function quiet(fn) {
+  const log = console.log; const write = process.stdout.write;
+  console.log = () => {}; process.stdout.write = () => true;
+  try { return await fn(); } finally { console.log = log; process.stdout.write = write; }
+}
+
+test('Claude teacher: estimate only, then a paid run needs --yes', async () => {
+  const d = datasetDir();
+  const { calls, fetchImpl } = fakeClaude();
+  const base = ['--data', d.data, '--splits', d.splits, '--out', d.out, '--memory', 'none', '--teacher', 'claude'];
+  assert.equal(await quiet(() => main([...base, '--estimate'], { fetchImpl })), null);
+  await assert.rejects(quiet(() => main(base, { fetchImpl })), /--yes/);
+  assert.equal(calls.length, 0);
+});
+
+test('Claude teacher: its validated answers become the examples, cached so a rerun costs nothing', async () => {
+  const d = datasetDir();
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  const { calls, fetchImpl } = fakeClaude();
+  const args = ['--data', d.data, '--splits', d.splits, '--out', d.out, '--memory', 'none', '--teacher', 'claude', '--yes', '--concurrency', '2'];
+  const stats = await quiet(() => main(args, { fetchImpl }));
+  assert.equal(calls.length, 4, 'train + val orders only; test orders never go to the teacher');
+  assert.equal(calls[0].body.model, 'claude-haiku-5-5');
+  assert.equal(stats.train, 3);
+  assert.equal(stats.val, 1);
+  const rec = JSON.parse(fs.readFileSync(path.join(d.out, 'scoring_train.jsonl'), 'utf8').split('\n')[0]);
+  const answer = JSON.parse(rec.messages.at(-1).content);
+  assert.equal(answer.summary, 'Claude summary for Passenger 1.');
+  assert.ok(answer.events.every((e) => e.rationale.startsWith('Claude:')));
+  assert.ok(answer.events.every((e) => !e.evidencePaths.includes('v9.made.up.path')), 'made-up paths are dropped');
+  const sum = answer.events.reduce((s, e) => s + e.impact, 0);
+  assert.equal(answer.overallScore, Math.round(Math.max(0, Math.min(100, 80 + sum))), 'the score is the sum of the impacts, not what the teacher stated');
+  // second run: everything comes from teacher_answers.jsonl
+  const again = fakeClaude();
+  const stats2 = await quiet(() => main(args, { fetchImpl: again.fetchImpl }));
+  assert.equal(again.calls.length, 0);
+  assert.equal(stats2.train, 3);
+});
+
+test('Claude teacher: an answer that leaves an event unscored is left out; the budget cap stops calls', async () => {
+  const d = datasetDir();
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  const { fetchImpl } = fakeClaude({ skipEventIn: 0 });
+  const base = ['--data', d.data, '--splits', d.splits, '--out', d.out, '--memory', 'none', '--teacher', 'claude', '--yes', '--concurrency', '1'];
+  const stats = await quiet(() => main(base, { fetchImpl }));
+  assert.equal(stats.train + stats.val, 3);
+  assert.equal(stats.teacherErrors, 1);
+  const d2 = datasetDir();
+  const capped = fakeClaude();
+  const s2 = await quiet(() => main(['--data', d2.data, '--splits', d2.splits, '--out', d2.out, '--memory', 'none', '--teacher', 'claude', '--yes', '--concurrency', '1', '--budget-usd', '0.001'], { fetchImpl: capped.fetchImpl }));
+  assert.equal(capped.calls.length, 1, 'one call spends past the cap, then calling stops');
+  assert.equal(s2.noAnswer, 3);
 });

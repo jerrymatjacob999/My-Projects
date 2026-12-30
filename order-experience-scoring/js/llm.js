@@ -12,7 +12,7 @@
  * Model lists are only suggestions for Claude; for the others use "Load models" or type the id.
  */
 export const PROVIDERS = {
-  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
+  anthropic: { label: 'Anthropic Claude', api: 'anthropic', models: ['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'], baseUrl: 'https://api.anthropic.com', env: 'ANTHROPIC_API_KEY', keyHint: 'console.anthropic.com → API keys', effort: true },
   openai: { label: 'OpenAI', api: 'openai', models: [], baseUrl: 'https://api.openai.com/v1', env: 'OPENAI_API_KEY', keyHint: 'platform.openai.com → API keys' },
   gemini: { label: 'Google Gemini', api: 'openai', models: [], baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', env: 'GEMINI_API_KEY', keyHint: 'aistudio.google.com → Get API key' },
   azure: { label: 'Azure OpenAI', api: 'openai', models: [], baseUrl: '', env: 'AZURE_OPENAI_API_KEY', auth: { header: 'api-key', prefix: '' }, needsBaseUrl: true, keyHint: 'Azure portal → your Azure OpenAI resource → Keys and Endpoint', baseUrlHint: 'Full URL: https://<resource>.openai.azure.com/openai/deployments/<deployment>/chat/completions?api-version=<version>' },
@@ -33,8 +33,10 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
  * thinking: 'adaptive' sends thinking {type:"adaptive"}; 'none' sends no thinking setting.
  */
 export const CLAUDE_MODELS = [
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best quality', price: [4, 20], efforts: EFFORTS, thinking: 'adaptive' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'balanced, about half the cost', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', note: 'best quality', price: [4, 20], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'previous Opus', price: [4, 20], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', note: 'balanced, about half the cost', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'previous Sonnet', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'fastest, lowest cost', price: [0.1, 0.5], efforts: EFFORTS, thinking: 'adaptive' },
   { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', note: 'previous Sonnet', price: [2, 10], efforts: EFFORTS, thinking: 'adaptive' },
   { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', note: 'older Sonnet', price: [3, 15], efforts: ['low', 'medium', 'high', 'max'], thinking: 'adaptive' },
@@ -158,7 +160,7 @@ async function send(fetchImpl, url, init) {
 // Current Claude models (Claude 5 family): adaptive thinking + effort; no sampling params.
 const isClaude5 = (m) => /^claude-(fable|mythos|opus|sonnet|haiku)-5/.test(m);
 // Models that accept server-side refusal fallbacks (fallbacks: "default").
-const takesFallbacks = (m) => /^claude-(fable-5|opus-5|sonnet-5-5)/.test(m);
+const takesFallbacks = (m) => /^claude-(fable-5|opus-5|sonnet-5-[56])/.test(m);
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 /** Strict tool schemas need additionalProperties:false on every object; type unions become anyOf. */

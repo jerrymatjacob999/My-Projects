@@ -162,8 +162,11 @@ examples: in FIneTune, `scripts/mac_poc.sh scoring-data`, `scoring-train`, `scor
 **Training data.** `node eval/export-training.mjs --data <dataset> --splits <split_orders.json>
 --out <dir>` writes, for each order, the exact request this app sends to the model (system
 prompt, scoring message with names replaced, tool definition) and the answer to learn. The
-answers currently come from the rule-based scale (`--teacher rules`, free); every answer passes
-the same checks as a real model's. Orders listed as `test` get no answer. They go to
+answers come from the rule-based scale (`--teacher rules`, free) or from Claude
+(`--teacher claude --model claude-haiku-5-5`, paid: `--estimate` prints the cost first,
+`--yes` starts it, `--budget-usd` caps it; answers are saved so a rerun doesn't pay again).
+Every answer passes the same checks as a real model's; an answer that leaves an event unscored
+is left out. Orders listed as `test` get no answer. They go to
 `<dir>/test_index.csv` instead, for `node eval/run.mjs --index`. Evaluation runs on a model on
 this computer (`finetuned`, `ollama`) need no `--yes`, because they cost nothing.
 
