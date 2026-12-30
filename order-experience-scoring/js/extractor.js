@@ -471,6 +471,19 @@ function modifyEvents(v, patch, before, ctx, notes) {
       addCare(`${desc || serviceLabel(p)} issued to ${paxList.join(' & ') || 'passengers'} while they waited for the new flight.`, [{ path: evPath(v, 'new', `${base}.productSubType`), value: p.productSubType, label: 'Duty of care' }], { hotel: /HOTEL/.test(p.productSubType || '') || undefined });
       continue;
     }
+    const replacing = items.filter(({ si }) => si.attributeExtensions?.replacesServiceItemId != null);
+    if (isAncillary(p) && replacing.length) {
+      const rx = replacing[0].si.attributeExtensions;
+      const how = rx.autoReassignedInd ? 'automatically' : rx.reassignedAfterEquipmentChangeInd ? 'by hand after the aircraft change' : 'by the airline';
+      events.push(attachNotes({
+        type: 'ANCILLARY_ADDED',
+        title: 'Replacement seat assigned',
+        description: `${desc || p.productSubType} assigned ${how} to ${paxList.join(' & ') || 'a passenger'} in place of an earlier seat${rx.originalPricePaid ? `, keeping the ${money(rx.originalPricePaid)} paid` : ''}.`,
+        facts: { subType: p.productSubType, passengers: paxList, price: replacing[0].si.price?.amount ?? null, replacement: true, automatic: !!rx.autoReassignedInd, originalPricePaid: rx.originalPricePaid?.amount ?? null },
+        evidence: replacing.map(({ oi, si }) => ({ path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].attributeExtensions.replacesServiceItemId`), value: si.attributeExtensions.replacesServiceItemId, label: 'Replaces service item' })),
+      }));
+      continue;
+    }
     if (isAncillary(p)) {
       events.push(attachNotes({
         type: 'ANCILLARY_ADDED',
@@ -605,7 +618,7 @@ function modifyEvents(v, patch, before, ctx, notes) {
     events.push(attachNotes({
       type: 'ANCILLARY_TRANSFERRED',
       description: `${transferred.length} booked service(s) carried over to the replacement flight (${names.join(', ')}).`,
-      facts: { count: transferred.length, services: names },
+      facts: { count: transferred.length, services: names, kinds: [...new Set(transferred.map(({ oi, si, prod }) => serviceKind(prod, findServiceItem(before, oi.entityId, si.entityId) || si)))] },
       evidence: transferred.map(({ oi, si }) => si.attributeExtensions?.carriedOverFromServiceItemId != null
         ? { path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].attributeExtensions.carriedOverFromServiceItemId`), value: si.attributeExtensions.carriedOverFromServiceItemId, label: 'Carried over from service item' }
         : { path: evPath(v, 'new', `orderItems[#${oi.entityId}].serviceItems[#${si.entityId}].relationships`), value: `PRODUCT ${relIds(si, 'PRODUCT')[0]}` }),
@@ -1225,6 +1238,24 @@ function flagEvents(v, patch, before, ctx, versionEvents, notes) {
     const p = productById(after, relIds(si, 'PRODUCT')[0] ?? relIds(old, 'PRODUCT')[0]);
     const who = paxName(after, relIds(si, 'INDIVIDUAL')[0] ?? relIds(old, 'INDIVIDUAL')[0]);
     const mx = { ...(old?.attributeExtensions || {}), ...x };
+    // a held seat the new aircraft no longer has: the order marks it INVALIDATED (e.g. SEAT_MAP_CHANGE)
+    // instead of moving it to an equivalent seat. One event per version, however many seats.
+    if (status === 'INVALIDATED' && old && old.serviceStatus !== 'INVALIDATED' && isBookedService(p)) {
+      let e = out.find((x) => x.facts?.invalidated);
+      if (!e && !have('ANCILLARY_FAILED')) {
+        const seg = productById(before, parentSegmentId(p)) || productById(after, parentSegmentId(p));
+        e = { type: 'ANCILLARY_FAILED', title: 'Seats lost in an aircraft change', description: '', facts: { count: 0, seatsLost: true, invalidated: true, flight: seg ? flightLabel(seg) : null, reason: x.invalidationReasonCode ?? null, kinds: [], seats: [] }, evidence: [] };
+        out.push(e);
+      }
+      if (e) {
+        const f = e.facts;
+        const seat = x.previousSeatNumber || p?.productAttributes?.productSpecificAttributes?.seatNumber;
+        f.count++; f.kinds.push(serviceKind(p, old)); f.worst = worstKind(f.kinds);
+        if (seat) f.seats.push(seat);
+        e.evidence.push(ev(`${base}.serviceStatus`, 'INVALIDATED', 'Service status'));
+        e.description = `${f.count} held seat(s)${f.seats.length ? ` (${f.seats.join(', ')})` : ''}${f.flight ? ` on ${f.flight}` : ''} invalidated${f.reason ? ` (${words(f.reason)})` : ''}: the new aircraft has no such seat and none was assigned in its place.`;
+      }
+    }
     if (x.checkedInInd) ctx.checkedIn.add(`${relIds(si, 'INDIVIDUAL')[0] ?? relIds(old, 'INDIVIDUAL')[0]}/${relIds(si, 'PRODUCT')[0] ?? relIds(old, 'PRODUCT')[0]}`);
     if (/DENIED/.test(x.boardingStatus || '') && !/DENIED/.test(old?.attributeExtensions?.boardingStatus || '') && !have('DENIED_BOARDING')) {
       const involuntary = /INVOLUNTARY/.test(x.boardingStatus) || !/VOLUNTARY/.test(x.boardingStatus);

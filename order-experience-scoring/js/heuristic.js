@@ -34,7 +34,7 @@ export const CANCELLATION = {
   // waiting overnight for the replacement flight: at short notice the passengers are already
   // travelling; with days of notice it is a re-plan. Hotel and meals take the overnight cost away.
   overnightShortNotice: -10, overnightNoticeHours: 48, overnightPlanned: -2,
-  carriedOver: 3,
+  carriedOver: 3, carriedOverAssistance: 5,
   careProvided: 6, careOvernight: 4,
   careMissing: -15, strandedAtAirport: -10,
   refundPending: 2,
@@ -66,6 +66,7 @@ export const DEFECT = {
   notificationFailed: -10, notificationFailedDisruption: -25,
   informationInconsistent: -15,
   compensationUnassessed: -25,
+  compensationDuplicate: -10,
   documentCheckOutdated: -40,
   missedConnectionUnprotected: -30,
   airlineCausedFee: -15,
@@ -80,8 +81,14 @@ export function basePoints(e) {
   switch (e.type) {
     case 'BOOKING_CREATED': add(0, 'Booking created: neutral starting point'); break;
     case 'ANCILLARIES_AT_BOOKING': add(2, `${f.count} ancillaries chosen up front: a personalised trip`); break;
-    case 'ANCILLARY_ADDED': add(1, 'Customer bought an extra service: engaged and personalised'); break;
-    case 'ANCILLARY_TRANSFERRED': add(CANCELLATION.carriedOver, 'Booked services carried over to the new flight: nothing lost'); break;
+    case 'ANCILLARY_ADDED':
+      if (f.replacement) add(0, f.automatic ? 'Equivalent seat assigned automatically after the aircraft change' : 'Replacement for a seat the airline took away: not a purchase');
+      else add(1, 'Customer bought an extra service: engaged and personalised');
+      break;
+    case 'ANCILLARY_TRANSFERRED':
+      add(CANCELLATION.carriedOver, 'Booked services carried over to the new flight: nothing lost');
+      if ((f.kinds || []).includes('assistance')) add(CANCELLATION.carriedOverAssistance, 'Special assistance kept for the new flight: the service that matters most when it is lost');
+      break;
     case 'ANCILLARY_FAILED': {
       // the worst service lost sets the cost; a second one adds a little
       const worst = LOST_SERVICE[f.worst] ?? LOST_SERVICE.standard;
@@ -140,9 +147,11 @@ export function basePoints(e) {
       else add(-4, 'Airline-initiated flight change');
       break;
     case 'FEE_WAIVED': add(4, `Change fee waived (${f.waivedTotal ?? ''} total)`); break;
-    case 'GOODWILL_VOUCHER': add(6, 'Goodwill voucher issued for the disruption'); if (f.valid === false) add(-3, 'Voucher no longer valid'); break;
+    case 'GOODWILL_VOUCHER':
+      if (f.duplicate) { add(0, 'Second payout for an event already compensated: no further recovery'); break; }
+      add(6, 'Goodwill voucher issued for the disruption'); if (f.valid === false) add(-3, 'Voucher no longer valid'); break;
     case 'MEAL_VOUCHER': add(3, 'Meal vouchers for the extended wait'); break;
-    case 'COMPENSATION': add(4, 'Compensation issued'); break;
+    case 'COMPENSATION': add(f.duplicate ? 0 : 4, f.duplicate ? 'Second payout for an event already compensated: no further recovery' : 'Compensation issued'); break;
     // ---- order integrity and servicing ----
     case 'PAYMENT_FAILED':
       add(DEFECT.paymentFailed, `Payment failed at ${f.stage || 'authorisation'} (${String(f.status || '').toLowerCase().replace(/_/g, ' ')})`);
@@ -192,7 +201,7 @@ export function basePoints(e) {
     }
     case 'INFORMATION_INCONSISTENT': add(DEFECT.informationInconsistent, 'Customer given conflicting information'); break;
     case 'COMPENSATION_UNASSESSED': add(DEFECT.compensationUnassessed, 'Compensation owed for the disruption was never assessed'); break;
-    case 'COMPENSATION_DUPLICATE': add(0, 'Compensation paid twice: a cost to the airline, no harm to the customer'); break;
+    case 'COMPENSATION_DUPLICATE': add(DEFECT.compensationDuplicate, 'Compensation issued again for an event already paid, with no check of the earlier payout: the customer had to raise it again and the record cannot be trusted'); break;
     case 'DOCUMENT_CHECK_OUTDATED': add(DEFECT.documentCheckOutdated, 'Rerouted without checking the travel documents the new route needs'); break;
     case 'ORDER_CANCELLED':
       if (f.afterCarrierCancellation) add(0, 'Trip given up after the airline cancelled the flight (scored on the cancellation)');

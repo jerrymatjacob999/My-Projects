@@ -202,3 +202,54 @@ test('cancellation: every new event cites evidence that resolves against the raw
     }
   }
 });
+
+// ---------------------------------------------------------------- aircraft change and seats
+
+/** An aircraft change on the outbound segment of the sample; seat service item 6 (paid USD 50) is affected. */
+function aircraftChange({ automatic }) {
+  const base = createdOnly(loadSample('ancillaries-at-booking-completed.json'));
+  const segment = { entityId: 3, entityType: 'PRODUCT', attributeExtensions: { equipmentChangeInd: true, seatMapChangedInd: true } };
+  const newSeat = { entityId: 9, entityType: 'PRODUCT', productType: 'SEAT', productCategory: 'ANCILLARY', productSubType: 'AISLE', productAttributes: { productSpecificAttributes: { seatNumber: '14C' } }, productRelationships: [{ productRefIds: [3], relationshipType: 'PARENT' }] };
+  const replacement = (ext) => ({ entityId: 9, entityType: 'SERVICE_ITEM', serviceStatus: 'CONFIRMED', relationships: [{ entityRefType: 'SERVICE_ITEM', entityRefIds: [3], relationshipType: 'ASSOCIATED' }, { entityRefType: 'INDIVIDUAL', entityRefIds: [2] }, { entityRefType: 'PRODUCT', entityRefIds: [9] }], attributeExtensions: { replacesServiceItemId: 6, ...ext }, price: { amount: 0, currencyCode: 'USD' } });
+  if (automatic) {
+    return appendVersion(base, { products: [segment, newSeat], orderItems: [{ entityId: 2, serviceItems: [{ entityId: 6, serviceStatus: 'REPLACED' }, replacement({ autoReassignedInd: true, originalPricePaid: { amount: 50, currencyCode: 'USD' } })] }] });
+  }
+  const lost = appendVersion(base, { products: [segment], orderItems: [{ entityId: 2, serviceItems: [{ entityId: 6, serviceStatus: 'INVALIDATED', attributeExtensions: { invalidationReasonCode: 'SEAT_MAP_CHANGE', previousSeatNumber: '12A' } }] }] });
+  return appendVersion(lost, { products: [newSeat], orderItems: [{ entityId: 2, serviceItems: [replacement({ reassignedAfterEquipmentChangeInd: true })] }] });
+}
+
+test('aircraft change: a held seat invalidated and reassigned by hand later is a lost paid seat', () => {
+  const h = aircraftChange({ automatic: false });
+  const tl = extractTimeline(h);
+  const lost = tl.events.find((e) => e.type === 'ANCILLARY_FAILED');
+  assert.ok(lost, 'seat loss detected');
+  assert.equal(lost.facts.seatsLost, true);
+  assert.equal(lost.facts.worst, 'paid');
+  assert.match(lost.description, /12A/);
+  for (const ev of lost.evidence) assert.deepEqual(resolvePath(h, ev.path), { ok: true, value: ev.value });
+  const added = tl.events.find((e) => e.type === 'ANCILLARY_ADDED');
+  assert.equal(added.facts.replacement, true, 'the replacement seat is not a purchase');
+  const r = scoreHeuristic(tl, []);
+  assert.equal(r.events.find((e) => e.type === 'ANCILLARY_ADDED').impact, 0);
+  assert.ok(r.overallScore < 70, `flagged: ${r.overallScore}`);
+});
+
+test('aircraft change: seats moved automatically to equivalent ones, price kept, is handled well', () => {
+  const tl = extractTimeline(aircraftChange({ automatic: true }));
+  assert.ok(!tl.events.some((e) => e.type === 'ANCILLARY_FAILED'));
+  const added = tl.events.find((e) => e.type === 'ANCILLARY_ADDED');
+  assert.equal(added.facts.automatic, true);
+  assert.match(added.description, /automatically.*USD 50/);
+  assert.ok(scoreHeuristic(tl, []).overallScore >= 70);
+});
+
+test('compensation paid twice counts against the order; the second payout earns no recovery credit', async () => {
+  const { basePoints } = await import('../js/heuristic.js');
+  const pts = (e) => basePoints(e).reduce((s, f) => s + f.points, 0);
+  assert.ok(pts({ type: 'COMPENSATION_DUPLICATE', facts: {} }) < 0);
+  assert.equal(pts({ type: 'GOODWILL_VOUCHER', facts: { duplicate: true } }), 0);
+  assert.equal(pts({ type: 'COMPENSATION', facts: { duplicate: true } }), 0);
+  assert.ok(pts({ type: 'GOODWILL_VOUCHER', facts: {} }) > 0);
+  // special assistance carried over earns more than other services carried over
+  assert.ok(pts({ type: 'ANCILLARY_TRANSFERRED', facts: { kinds: ['assistance', 'meal'] } }) > pts({ type: 'ANCILLARY_TRANSFERRED', facts: { kinds: ['paid'] } }));
+});
