@@ -3,7 +3,7 @@
 
 import { extractTimeline } from './extractor.js';
 import { scoreHeuristic, keyDrivers, BASELINE } from './heuristic.js';
-import { callModel, SCORE_TOOL, scoringSystemPrompt, scoringUserMessage } from './llm.js';
+import { callModel, SCORE_TOOL, scoringSystemPrompt, scoringUserMessage, PROVIDERS } from './llm.js';
 import { resolvePath, clamp, bandFor } from './util.js';
 import { makeRedactor } from './privacy.js';
 
@@ -29,12 +29,15 @@ async function scoreWithModel(history, timeline, memory, { settings, store, fetc
   const previous = store?.previousRun(timeline.orderId);
   // The rule-based scale gives every event a standard impact (memory included). The model starts
   // from it, so the same facts get the same points from one run to the next.
-  const reference = new Map(scoreHeuristic(timeline, memory).events.map((e) => [e.id, e]));
+  // A model that learned to score from outcomes (settings.reference false, or a provider marked
+  // reference: false) is sent no reference: it judges every event itself.
+  const useReference = settings.reference !== false && PROVIDERS[settings.provider]?.reference !== false;
+  const reference = useReference ? new Map(scoreHeuristic(timeline, memory).events.map((e) => [e.id, e])) : new Map();
   const privacy = makeRedactor(history, timeline.orderId);
   const resp = await callModel(settings, {
     // settings.systemPrompt lets the evaluation harness A/B-test prompt variants
-    system: settings.systemPrompt || scoringSystemPrompt(BASELINE),
-    messages: [{ role: 'user', content: scoringUserMessage({ timeline, memory, previous, baseline: BASELINE, reference, redact: privacy.redact }) }],
+    system: settings.systemPrompt || scoringSystemPrompt(BASELINE, { reference: useReference }),
+    messages: [{ role: 'user', content: scoringUserMessage({ timeline, memory, previous, baseline: BASELINE, reference: useReference ? reference : null, redact: privacy.redact }) }],
     tool: SCORE_TOOL,
   }, fetchImpl);
   const out = resp.json;

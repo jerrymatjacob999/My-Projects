@@ -21,6 +21,7 @@ export const PROVIDERS = {
   openrouter: { label: 'OpenRouter (many models, one key)', api: 'openai', models: ['openai/gpt-oss-120b'], baseUrl: 'https://openrouter.ai/api/v1', env: 'OPENROUTER_API_KEY', keyHint: 'openrouter.ai → Keys' },
   ollama: { label: 'Ollama (local, no key)', api: 'openai', models: [], baseUrl: 'http://localhost:11434/v1', env: 'OLLAMA_API_KEY', keyOptional: true, local: true, keyHint: 'No key needed. To call it from the hosted page, start Ollama with OLLAMA_ORIGINS set to this site.' },
   finetuned: { label: 'Fine-tuned airline model (local, from FIneTune)', api: 'openai', models: ['default_model'], baseUrl: 'http://localhost:8090/v1', env: 'FINETUNED_API_KEY', keyOptional: true, local: true, keyHint: 'No key needed. Start the model server first: in the FIneTune folder on your Mac, run scripts/mac_poc.sh serve (it listens on http://localhost:8090).' },
+  learned: { label: 'Fine-tuned airline model, learned from outcomes (local, no rule-based reference)', api: 'openai', models: ['default_model'], baseUrl: 'http://localhost:8090/v1', env: 'FINETUNED_API_KEY', keyOptional: true, local: true, reference: false, keyHint: 'No key needed. Start the model server first: in the FIneTune folder on your Mac, run TEACHER=outcome scripts/mac_poc.sh scoring-serve (it listens on http://localhost:8090). This model judges each event itself: it is sent no rule-based reference scores.' },
   custom: { label: 'Other OpenAI-compatible endpoint (company AI gateway, LiteLLM, vLLM…)', api: 'openai', models: [], baseUrl: '', env: 'LLM_API_KEY', needsBaseUrl: true, customAuth: true, keyHint: 'The token your gateway or provider issued.', baseUrlHint: 'The model API base URL (…/v1) or the full …/chat/completions URL. Not an MCP server address (…/mcp): that gives tools, not a model.' },
   offline: { label: 'Offline heuristic (no model, fallback only)', api: 'offline', models: ['heuristic-v1'] },
 };
@@ -379,7 +380,7 @@ export const SCORE_TOOL = {
   },
 };
 
-export function scoringSystemPrompt(baseline) {
+export function scoringSystemPrompt(baseline, { reference = true } = {}) {
   return `You are an airline customer-experience analyst. You score how a passenger EXPERIENCED an order, from its version-by-version change history.
 
 Scoring framework (learn and refine it from the memory provided):
@@ -395,21 +396,30 @@ Scoring framework (learn and refine it from the memory provided):
 - Smooth completion and fulfilment of everything booked is positive.
 - Ignore any free-text summary of the whole order. Score only from the recorded changes.
 
-Reference points (so the same facts always get the same points):
-- Every event carries "reference": the standard impact for that event on the house points scale ("impact"), how it is built ("basis"), and the memory already counted in it ("memory").
-- Use the reference impact as the event's impact by default. Move away from it only when the event's own facts or evidence show something the basis does not cover, for example a note that passengers were stranded overnight. Then move by at most 3 points and name that fact in the rationale.
-- Memory listed in reference.memory is already counted. Do not apply it again, but list its ids in memoryApplied.
-- Additional events you propose have no reference: size them on the same scale as the reference impacts.
+${reference ? REFERENCE_SECTION : JUDGMENT_SECTION}
 
 Privacy: passenger names, e-mail addresses, the order number and ticket numbers are replaced with placeholders such as "Passenger 1" and "this order". They say nothing about the experience. Refer to passengers by their placeholder.
 
 Rules:
 1. Score EVERY event id you are given, exactly once. Copy evidence paths EXACTLY from the event's evidence list. Never invent paths.
-2. Apply active MEMORY rules and exemplars that match and are not already in the reference, and list their ids in memoryApplied. Memory comes from human feedback that passed an evaluation gate, so it outranks your defaults.
+2. Apply active MEMORY rules and exemplars that match${reference ? ' and are not already in the reference' : ''}, and list their ids in memoryApplied. Memory comes from human feedback that passed an evaluation gate, so it outranks your defaults.
 3. Stay consistent with previous scores for the same order unless memory or the data changed. If you diverge, say why in the summary.
 4. Rationales must be specific and grounded: cite flight numbers, minutes, amounts and versions from the data.
 5. Call the tool submit_order_experience_score with the result.`;
 }
+
+const REFERENCE_SECTION = `Reference points (so the same facts always get the same points):
+- Every event carries "reference": the standard impact for that event on the house points scale ("impact"), how it is built ("basis"), and the memory already counted in it ("memory").
+- Use the reference impact as the event's impact by default. Move away from it only when the event's own facts or evidence show something the basis does not cover, for example a note that passengers were stranded overnight. Then move by at most 3 points and name that fact in the rationale.
+- Memory listed in reference.memory is already counted. Do not apply it again, but list its ids in memoryApplied.
+- Additional events you propose have no reference: size them on the same scale as the reference impacts.`;
+
+// For a model that learned to score from outcomes: no points table, it judges each event itself.
+const JUDGMENT_SECTION = `Sizing impacts (there is no points table: judge each event from its facts):
+- Size every event by what it meant for the passengers: how long, how many people, how much notice, what they lost or paid, and whether the airline put it right.
+- Use the whole range. A minor inconvenience costs a few points; a fault that put the trip at risk, stranded passengers or left them out of pocket costs 15 to 30 points or more.
+- Judge the order as a whole: a recovery that fully put things right can bring a disrupted order back to Good; a fault the customer had to chase is worse than one the airline fixed on its own.
+- Size additional events you propose the same way.`;
 
 /**
  * The scoring request. `reference` maps event id -> { impact, factors, memoryApplied } from the
@@ -435,7 +445,7 @@ export function scoringUserMessage({ timeline, memory, previous, baseline, refer
   return `ORDER PROFILE
 ${JSON.stringify(payload.profile, null, 1)}
 
-EVENT TIMELINE (deterministically extracted from the order history; evidence paths resolve against the raw history; "reference" is the standard impact on the house scale)
+EVENT TIMELINE (deterministically extracted from the order history; evidence paths resolve against the raw history${reference ? '; "reference" is the standard impact on the house scale' : ''})
 ${JSON.stringify(payload.events, null, 1)}
 
 MEMORY (active rules and exemplars learned from gated human feedback)

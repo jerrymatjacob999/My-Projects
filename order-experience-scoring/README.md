@@ -78,6 +78,7 @@ The Evaluation page uses the same list and the same saved keys.
 | OpenRouter | `https://openrouter.ai/api/v1` | openrouter.ai → Keys | One key, many model families |
 | Ollama (local) | `http://localhost:11434/v1` | none | For the hosted page, start Ollama with `OLLAMA_ORIGINS` set to the site |
 | **Fine-tuned airline model (local)** | `http://localhost:8090/v1` | none | Your own model trained with [FIneTune](https://github.com/jerrymatjacob999/FIneTune); start it with `scripts/mac_poc.sh serve`. See [below](#use-your-fine-tuned-airline-model) |
+| **Fine-tuned airline model, learned from outcomes (local)** | `http://localhost:8090/v1` | none | The same, trained from known outcomes; sent no rule-based reference scores. See [below](#use-your-fine-tuned-airline-model) |
 | **Other OpenAI-compatible endpoint** | your URL (required) | the token your gateway issued | A company AI gateway, LiteLLM, vLLM or any service that speaks `/chat/completions`. Under **Authentication header** set a different header (e.g. `X-Api-Key`) or prefix (`Token`, or `none` for the bare key) |
 | Offline (fallback) | none | none | Deterministic points per event |
 
@@ -150,6 +151,12 @@ and the order never leaves your machine.
    compare it with Claude on a labelled dataset.
 
 From the command line: `node cli/score.mjs --provider finetuned order.json`.
+
+**Learned from outcomes.** A model trained with FIneTune's `TEACHER=outcome` learned to score
+from known outcomes, without the rule-based scale. Pick **Fine-tuned airline model, learned from
+outcomes** (`--provider learned`) for it: the app then sends no reference scores, and the prompt
+asks the model to judge each event from its facts. The training data comes from
+`eval/export-training.mjs --teacher outcome`.
 
 **What to expect.** The FIneTune proof of concept trains a small model (0.5B) to answer
 questions about orders and to diagnose servicing failures. It has not been trained on this

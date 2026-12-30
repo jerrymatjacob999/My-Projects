@@ -165,3 +165,77 @@ test('Claude teacher: an answer that leaves an event unscored is left out; the b
   assert.equal(capped.calls.length, 1, 'one call spends past the cap, then calling stops');
   assert.equal(s2.noAnswer, 3);
 });
+
+// ---------------------------------------------------------------- learned from outcomes
+
+test('outcome: the known range comes from the scenario tier, on the right side of 70', async () => {
+  const { outcomeFor } = await import('../eval/export-training.mjs');
+  const exp = JSON.parse(fs.readFileSync(path.join(path.dirname(SAMPLES), 'eval', 'config', 'expectations.json'), 'utf8'));
+  assert.deepEqual(outcomeFor({ label: 'FAILURE', scenarioId: 'B3', scenarioName: 'Operating carrier or equipment change' }, exp), { label: 'FAILURE', scenario: 'Operating carrier or equipment change', category: '', min: 45, max: 69 });
+  assert.equal(outcomeFor({ label: 'CONTROL', scenarioId: 'N08' }, exp).min, 70);
+  assert.deepEqual([outcomeFor({ label: 'FAILURE', scenarioId: 'ZZ' }, exp).min, outcomeFor({ label: 'FAILURE', scenarioId: 'ZZ' }, exp).max], [0, 69]);
+  assert.equal(outcomeFor({ label: 'UNLABELED' }, exp), null);
+});
+
+test('outcome: an answer outside the known range is scaled into it, keeping which events matter', async () => {
+  const { fitToRange } = await import('../eval/export-training.mjs');
+  const ans = (impacts) => ({ events: impacts.map((impact, i) => ({ eventId: `e${i}`, impact, rationale: 'r', evidencePaths: [] })), overallScore: 0, summary: 's', confidence: 'high' });
+  const inside = fitToRange(ans([-20, 2]), 45, 69); // 62: already in range
+  assert.equal(inside.adjusted, false);
+  assert.equal(inside.answer.overallScore, 62);
+  const fit = fitToRange(ans([-6, -4, 2]), 45, 69); // 72 -> 69: negatives scaled up together
+  assert.equal(fit.adjusted, true);
+  assert.equal(fit.answer.overallScore, 69);
+  const [a, b] = fit.answer.events.map((e) => e.impact);
+  assert.ok(a < b && b < 0, 'the bigger fault stays the bigger fault');
+  assert.equal(80 + fit.answer.events.reduce((s, e) => s + e.impact, 0), 69);
+  const up = fitToRange(ans([-20, -5, 3]), 70, 90); // 58 -> 70 for a well-handled order
+  assert.equal(up.answer.overallScore, 70);
+  assert.equal(fitToRange(ans([-40]), 70, 90), null, 'too far off to learn from');
+});
+
+function outcomeDataset() {
+  const d = datasetDir();
+  fs.writeFileSync(path.join(d.data, 'order_index.csv'), `file,label,scenarioId,scenarioName,category\n${d.files.map((f, i) => `${f},${i === 3 ? 'CONTROL,N08,Handled well,No fault' : 'FAILURE,B3,Operating carrier or equipment change,Involuntary disruption'}`).join('\n')}\n`);
+  return d;
+}
+
+/** Plays Claude for the outcome teacher: every event -4, so answers often miss the range and get scaled. */
+function fakeOutcomeClaude() {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const msg = body.messages[0].content;
+    const events = JSON.parse(msg.slice(msg.indexOf('\n', msg.indexOf('EVENT TIMELINE')) + 1, msg.indexOf('\n\nMEMORY')));
+    const input = { events: events.map((e) => ({ eventId: e.id, impact: -4, rationale: `Judged: ${e.title}.`, evidencePaths: [e.evidence[0]?.path].filter(Boolean) })), overallScore: 0, summary: 'Judged from the facts.', confidence: 'medium' };
+    return new Response(JSON.stringify({ model: body.model, stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name: SCORE_TOOL.name, input }], usage: { input_tokens: 4000, output_tokens: 2000 } }), { status: 200 });
+  };
+  return { calls, fetchImpl };
+}
+
+test('outcome teacher: no reference scores anywhere; the outcome reaches the teacher only', async () => {
+  const d = outcomeDataset();
+  process.env.ANTHROPIC_API_KEY = 'test-key';
+  const { calls, fetchImpl } = fakeOutcomeClaude();
+  const stats = await quiet(() => main(['--data', d.data, '--splits', d.splits, '--out', d.out, '--memory', 'none', '--teacher', 'outcome', '--yes', '--concurrency', '1'], { fetchImpl }));
+  assert.equal(calls.length, 4, 'train + val only');
+  for (const c of calls) {
+    assert.doesNotMatch(c.system, /reference/i, 'the teacher is not shown the rule-based scale');
+    assert.doesNotMatch(c.messages[0].content, /"reference": \{/, 'no reference scores in the events');
+    assert.match(c.system, /Known outcome/);
+  }
+  assert.match(calls.find((c) => /handled it well/.test(c.system)).system, /between 70 and 90/);
+  assert.equal(stats.train + stats.val + stats.rejected.length, 4);
+  assert.ok(stats.train + stats.val >= 3);
+  const recs = ['scoring_train.jsonl', 'scoring_val.jsonl'].flatMap((f) => fs.readFileSync(path.join(d.out, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+  for (const r of recs) {
+    const system = r.messages.find((m) => m.role === 'system').content;
+    assert.doesNotMatch(system, /Known outcome|reference/i, 'the student sees neither the outcome nor reference scores');
+    assert.doesNotMatch(r.messages.find((m) => m.role === 'user').content, /"reference": \{/);
+    const answer = JSON.parse(r.messages.at(-1).content);
+    assert.equal(answer.overallScore, Math.round(Math.max(0, Math.min(100, 80 + answer.events.reduce((s, e) => s + e.impact, 0)))));
+  }
+  const failing = recs.map((r) => JSON.parse(r.messages.at(-1).content).overallScore);
+  assert.ok(failing.every((s) => s >= 45 && s <= 90));
+});
